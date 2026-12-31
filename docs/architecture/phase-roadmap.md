@@ -14,6 +14,7 @@ Branches are cumulative and must be created in this order. Each phase branch con
 | 7 | `phase-7-audit-reporting-and-compliance` | Append-only audit, integrity checks, evidence retention, reports, compliance controls | Sensitive action can be reconstructed from protected evidence |
 | 8 | `phase-8-enterprise-integration-expansion` | Microsoft Graph/Entra, selected ITSM, Intune/endpoint/security and further adapters | Cross-system access and correlation tests pass |
 | 9 | `phase-9-operational-readiness-and-bounded-autonomy` | CI/security scanning, deployment/runbooks, backup/restore, load/recovery tests, scheduled/event workflows | Operational readiness review and full acceptance suite pass |
+| 9A | `phase-9a-persistence-backed-admin-control-plane` | Tenant-backed users, roles, permissions, scopes, tools, specialists, integrations, policies, model metadata, safe settings and audited admin API/UI explorer | Admin CRUD, tenant isolation, secret rejection, migrations and admin security tests pass |
 
 ## Branch discipline
 
