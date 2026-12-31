@@ -7,7 +7,12 @@ from jsonschema.exceptions import SchemaError, ValidationError
 
 from harness.integrations.base import ConnectorExecutionContext, ConnectorRegistry
 from harness.security.authorization import AuthorizationGateway
-from harness.security.models import AuthorizationPolicy, PrincipalContext, ToolAuthorizationRequest
+from harness.security.models import (
+    AuthorizationDecision,
+    AuthorizationPolicy,
+    PrincipalContext,
+    ToolAuthorizationRequest,
+)
 from harness.tools.contracts import ToolContract
 from harness.tools.registry import ToolRegistry
 
@@ -45,20 +50,19 @@ class ToolGateway:
         self._connectors = connectors
         self._authorization = authorization
 
-    async def invoke(
+    def evaluate(
         self,
         *,
         principal: PrincipalContext,
         policy: AuthorizationPolicy,
         tool_id: str,
         payload: dict[str, Any],
-        trace_id: str,
-        action_id: str,
-    ) -> dict[str, Any]:
-        contract: ToolContract = self._tools.get(tool_id)
+    ) -> tuple[ToolContract, AuthorizationDecision]:
+        """Validate a proposed call and return its current policy decision."""
+
+        contract = self._tools.get(tool_id)
         if not contract.enabled:
             raise ToolAccessDenied("Tool is disabled by platform administration.")
-
         try:
             Draft202012Validator.check_schema(contract.input_schema)
             Draft202012Validator(contract.input_schema).validate(payload)
@@ -69,7 +73,6 @@ class ToolGateway:
         if contract.resource_ref_field:
             value = payload.get(contract.resource_ref_field)
             resource_ref = value if isinstance(value, str) else None
-
         decision = self._authorization.authorize(
             principal,
             ToolAuthorizationRequest(
@@ -82,9 +85,28 @@ class ToolGateway:
             ),
             policy,
         )
+        return contract, decision
+
+    async def invoke(
+        self,
+        *,
+        principal: PrincipalContext,
+        policy: AuthorizationPolicy,
+        tool_id: str,
+        payload: dict[str, Any],
+        trace_id: str,
+        action_id: str,
+        approval_verified: bool = False,
+    ) -> dict[str, Any]:
+        # approval_verified is an internal service flag. It must never be exposed as a
+        # user/model tool argument; only the ExecutionCoordinator sets it after consuming
+        # an exact-action approval record.
+        contract, decision = self.evaluate(
+            principal=principal, policy=policy, tool_id=tool_id, payload=payload
+        )
         if decision.effect == "DENY":
             raise ToolAccessDenied(f"{decision.reason_code}: {decision.reason}")
-        if decision.effect == "REQUIRE_APPROVAL":
+        if decision.effect == "REQUIRE_APPROVAL" and not approval_verified:
             raise ToolApprovalRequired(f"{decision.reason_code}: approval must be completed first.")
 
         connector = self._connectors.get(contract.integration_id)
@@ -94,13 +116,11 @@ class ToolGateway:
             action_id=action_id,
         )
         result = await connector.invoke(contract.operation_id, payload, context)
-
         try:
             Draft202012Validator.check_schema(contract.output_schema)
             Draft202012Validator(contract.output_schema).validate(result)
         except (SchemaError, ValidationError) as exc:
             raise ToolOutputInvalid("Connector result does not match the registered output schema.") from exc
-
         return {
             "tool_id": contract.tool_id,
             "integration_id": contract.integration_id,

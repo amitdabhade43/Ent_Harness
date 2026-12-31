@@ -1,0 +1,129 @@
+"""Persistent idempotency and execution outcome repository."""
+
+import time
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from harness.persistence.models import ExecutionRow
+
+
+class IdempotencyConflict(RuntimeError):
+    pass
+
+
+class ExecutionAlreadyStarted(RuntimeError):
+    pass
+
+
+class ExecutionSnapshot(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    execution_id: str
+    tenant_id: str
+    idempotency_key: str
+    action_id: str
+    action_hash: str
+    tool_id: str
+    status: str
+    result: dict | None = None
+    external_reference: str | None = None
+    failure_reason: str | None = None
+
+
+def _snapshot(row: ExecutionRow) -> ExecutionSnapshot:
+    return ExecutionSnapshot(
+        execution_id=row.execution_id, tenant_id=row.tenant_id,
+        idempotency_key=row.idempotency_key, action_id=row.action_id,
+        action_hash=row.action_hash, tool_id=row.tool_id, status=row.status,
+        result=row.result_json, external_reference=row.external_reference,
+        failure_reason=row.failure_reason,
+    )
+
+
+class SQLAlchemyExecutionRepository:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def lookup(self, tenant_id: str, idempotency_key: str) -> ExecutionSnapshot | None:
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(ExecutionRow).where(
+                    ExecutionRow.tenant_id == tenant_id,
+                    ExecutionRow.idempotency_key == idempotency_key,
+                )
+            )
+            return _snapshot(row) if row else None
+
+    async def start(
+        self, *, tenant_id: str, idempotency_key: str, action_id: str,
+        action_hash: str, tool_id: str, now_epoch: int | None = None,
+    ) -> ExecutionSnapshot:
+        now = now_epoch if now_epoch is not None else int(time.time())
+        try:
+            async with self._sessions() as session, session.begin():
+                existing = await session.scalar(
+                    select(ExecutionRow).where(
+                        ExecutionRow.tenant_id == tenant_id,
+                        ExecutionRow.idempotency_key == idempotency_key,
+                    ).with_for_update()
+                )
+                if existing:
+                    return self._resolve(existing, action_hash)
+                row = ExecutionRow(
+                    execution_id=str(uuid4()), tenant_id=tenant_id,
+                    idempotency_key=idempotency_key, action_id=action_id,
+                    action_hash=action_hash, tool_id=tool_id, status="running",
+                    created_at_epoch=now, updated_at_epoch=now,
+                )
+                session.add(row)
+                await session.flush()
+                return _snapshot(row)
+        except IntegrityError:
+            existing = await self.lookup(tenant_id, idempotency_key)
+            if existing is None:
+                raise
+            if existing.action_hash != action_hash:
+                raise IdempotencyConflict("Idempotency key is already bound to different parameters.")
+            if existing.status == "completed":
+                return existing
+            raise ExecutionAlreadyStarted(f"Execution is already {existing.status}.")
+
+    @staticmethod
+    def _resolve(row: ExecutionRow, action_hash: str) -> ExecutionSnapshot:
+        if row.action_hash != action_hash:
+            raise IdempotencyConflict("Idempotency key is already bound to different parameters.")
+        if row.status == "completed":
+            return _snapshot(row)
+        raise ExecutionAlreadyStarted(f"Execution is already {row.status}.")
+
+    async def complete(
+        self, *, execution_id: str, result: dict, external_reference: str | None,
+        now_epoch: int | None = None,
+    ) -> None:
+        now = now_epoch if now_epoch is not None else int(time.time())
+        async with self._sessions() as session, session.begin():
+            row = await session.get(ExecutionRow, execution_id, with_for_update=True)
+            if row is None or row.status != "running":
+                raise ExecutionAlreadyStarted("Execution is not in the running state.")
+            row.status = "completed"
+            row.result_json = result
+            row.external_reference = external_reference
+            row.updated_at_epoch = now
+
+    async def mark_unknown(
+        self, *, execution_id: str, reason: str, status: str = "unknown",
+        now_epoch: int | None = None,
+    ) -> None:
+        now = now_epoch if now_epoch is not None else int(time.time())
+        async with self._sessions() as session, session.begin():
+            row = await session.get(ExecutionRow, execution_id, with_for_update=True)
+            if row is None:
+                return
+            if row.status == "running":
+                row.status = status
+                row.failure_reason = reason[:4000]
+                row.updated_at_epoch = now

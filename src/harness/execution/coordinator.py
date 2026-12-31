@@ -1,0 +1,131 @@
+"""Policy-controlled, idempotent execution coordinator."""
+
+from typing import Any
+
+from harness.approvals.service import ApprovalService, compute_action_hash
+from harness.execution.repository import (
+    ExecutionAlreadyStarted,
+    IdempotencyConflict,
+    SQLAlchemyExecutionRepository,
+)
+from harness.execution.verification import VerificationFailed, VerificationRegistry
+from harness.security.models import AuthorizationPolicy, PrincipalContext
+from harness.tools.gateway import (
+    ToolAccessDenied,
+    ToolApprovalRequired,
+    ToolGateway,
+)
+
+
+class ExecutionCoordinator:
+    def __init__(
+        self,
+        *,
+        gateway: ToolGateway,
+        approvals: ApprovalService,
+        executions: SQLAlchemyExecutionRepository,
+        verifiers: VerificationRegistry,
+    ) -> None:
+        self._gateway = gateway
+        self._approvals = approvals
+        self._executions = executions
+        self._verifiers = verifiers
+
+    async def execute(
+        self,
+        *,
+        principal: PrincipalContext,
+        policy: AuthorizationPolicy,
+        tool_id: str,
+        payload: dict[str, Any],
+        trace_id: str,
+        action_id: str,
+        idempotency_key: str,
+        approval_id: str | None = None,
+    ) -> dict[str, Any]:
+        if not idempotency_key:
+            raise ValueError("An idempotency key is required for every execution.")
+        contract, decision = self._gateway.evaluate(
+            principal=principal, policy=policy, tool_id=tool_id, payload=payload
+        )
+        if decision.effect == "DENY":
+            raise ToolAccessDenied(f"{decision.reason_code}: {decision.reason}")
+        if contract.risk != "read":
+            # Require an independent verifier before executing a state-changing operation.
+            self._verifiers.get(contract.tool_id)
+
+        action_hash = compute_action_hash(
+            principal=principal, contract=contract, payload=payload,
+            action_id=action_id, policy_version=decision.policy_version,
+        )
+
+        existing = await self._executions.lookup(principal.tenant_id, idempotency_key)
+        if existing:
+            if existing.action_hash != action_hash:
+                raise IdempotencyConflict(
+                    "Idempotency key is already bound to a different action envelope."
+                )
+            if existing.status == "completed":
+                return existing.result or {}
+            raise ExecutionAlreadyStarted(
+                f"Previous execution is {existing.status}; reconcile it before retrying."
+            )
+
+        approval_verified = False
+        if decision.effect == "REQUIRE_APPROVAL":
+            if not approval_id:
+                raise ToolApprovalRequired("An approval record ID is required before execution.")
+            await self._approvals.consume(
+                approval_id=approval_id,
+                requester=principal,
+                contract=contract,
+                payload=payload,
+                action_id=action_id,
+                policy_version=decision.policy_version,
+            )
+            approval_verified = True
+        elif approval_id:
+            raise ToolApprovalRequired("An approval was supplied for an operation that does not require it.")
+
+        execution = await self._executions.start(
+            tenant_id=principal.tenant_id,
+            idempotency_key=idempotency_key,
+            action_id=action_id,
+            action_hash=action_hash,
+            tool_id=contract.tool_id,
+        )
+        try:
+            outcome = await self._gateway.invoke(
+                principal=principal, policy=policy, tool_id=tool_id, payload=payload,
+                trace_id=trace_id, action_id=action_id, approval_verified=approval_verified,
+            )
+            if contract.risk != "read":
+                verifier = self._verifiers.get(contract.tool_id)
+                verification = await verifier.verify(
+                    payload=payload, operation_result=outcome["result"]
+                )
+                if not verification.verified:
+                    await self._executions.mark_unknown(
+                        execution_id=execution.execution_id,
+                        reason=f"Verification failed: {verification.summary}",
+                        status="verification_failed",
+                    )
+                    raise VerificationFailed(verification.summary)
+                outcome["verification"] = {
+                    "verified": True,
+                    "summary": verification.summary,
+                    "evidence": verification.evidence,
+                }
+            external_reference = outcome["result"].get("external_reference")
+            await self._executions.complete(
+                execution_id=execution.execution_id,
+                result=outcome,
+                external_reference=external_reference if isinstance(external_reference, str) else None,
+            )
+            return outcome
+        except Exception as exc:
+            await self._executions.mark_unknown(
+                execution_id=execution.execution_id,
+                reason=f"{type(exc).__name__}: {exc}",
+            )
+            raise

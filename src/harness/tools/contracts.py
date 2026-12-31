@@ -22,6 +22,7 @@ class ToolContract(BaseModel):
     resource_scope_required: bool = False
     resource_ref_field: str | None = None
     idempotency: Literal["safe", "keyed", "reconcile_before_retry", "never_retry"] = "never_retry"
+    verification_tool_id: str | None = None
     timeout_seconds: int = Field(default=30, ge=1, le=3600)
     enabled: bool = False
     credential_ref: str | None = None
