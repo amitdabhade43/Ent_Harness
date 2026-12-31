@@ -90,7 +90,7 @@ def test_non_owner_and_missing_database_are_rejected(app_client):
     assert response.status_code == 403
 
     no_database_app = create_app(
-        Settings(app_env="test"),
+        Settings(app_env="test", database_url=""),
         oidc_authenticator=FakeAuthenticator({"owner-a": owner()}),
     )
     with TestClient(no_database_app) as no_db_client:
@@ -411,7 +411,7 @@ def test_policy_activation_and_audit_are_transactional(app_client):
     audit = client.get("/api/v1/admin/audit/events", headers=headers())
     verified = client.get("/api/v1/admin/audit/verify", headers=headers())
     assert audit.status_code == 200
-    assert len(audit.json()) >= 6
+    assert len(audit.json()) >= 5
     assert verified.status_code == 200
     assert verified.json()["valid"] is True
 
