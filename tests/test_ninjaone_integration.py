@@ -318,7 +318,6 @@ async def test_ninjaone_integration_creation_seeds_disabled_reviewed_read_tool_c
 async def test_mcp_server_registers_only_read_ninjaone_tools_and_uses_harness_auth():
     pytest.importorskip("mcp")
     from harness.integrations.ninjaone.mcp_server import build_ninjaone_mcp_server
-    from harness.runtime.configuration import DatabaseRuntimeConfigurationLoader
 
     factory = create_session_factory("sqlite+aiosqlite:///:memory:")
     await create_schema(factory)
