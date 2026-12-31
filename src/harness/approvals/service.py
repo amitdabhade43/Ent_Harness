@@ -75,9 +75,11 @@ def compute_action_hash(
     canonical = {
         "tenant_id": principal.tenant_id,
         "principal_id": principal.principal_id,
+        "session_id": principal.session_id,
         "delegated_identity_id": principal.delegated_identity_id,
         "action_id": action_id,
         "tool_id": contract.tool_id,
+        "tool_version": contract.version,
         "operation_id": contract.operation_id,
         "resource_ref": resource_ref,
         "policy_version": policy_version,
