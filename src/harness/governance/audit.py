@@ -219,6 +219,15 @@ class SQLAlchemyAuditRepository:
                 }
             expected_previous = row.event_hash
             expected_sequence += 1
+        async with self._sessions() as session:
+            head = await session.get(AuditChainHeadRow, tenant_id)
+        if head is None or head.sequence_number != len(rows) or head.last_hash != expected_previous:
+            return {
+                "valid": False,
+                "event_count": len(rows),
+                "failed_sequence": len(rows) or 1,
+                "reason": "Stored chain head does not match the verified event sequence.",
+            }
         return {
             "valid": True,
             "event_count": len(rows),
