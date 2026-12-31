@@ -24,3 +24,10 @@ Branches are cumulative and must be created in this order. Each phase branch con
 - Never use force-push to overwrite phase history.
 - Each phase must record test commands, results, known limitations, and migration notes in `docs/releases/phase-N.md`.
 - A branch's existence is not evidence that its exit gate passed.
+
+
+## Phase 9A implementation notes
+
+Phase 9A is a follow-up hardening branch based on the Phase 9 baseline, not a rewrite of the workflow or integration layers. Platform Owner bootstrap remains tied to verified identity-provider claims. Tenant-scoped user/role records and effective local roles are stored in PostgreSQL. All administrative mutations append the audit event in the same transaction.
+
+The current admin API catalogue is persistent management data. Runtime loading/reloading into live connector and ToolGateway instances is a subsequent integration gate; registering a tool does not automatically make it executable.
