@@ -221,6 +221,13 @@ class SQLAlchemyAuditRepository:
             expected_sequence += 1
         async with self._sessions() as session:
             head = await session.get(AuditChainHeadRow, tenant_id)
+        if head is None and not rows:
+            return {
+                "valid": True,
+                "event_count": 0,
+                "failed_sequence": None,
+                "last_hash": ZERO_HASH,
+            }
         if head is None or head.sequence_number != len(rows) or head.last_hash != expected_previous:
             return {
                 "valid": False,
