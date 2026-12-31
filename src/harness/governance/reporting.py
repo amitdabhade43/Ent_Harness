@@ -13,26 +13,28 @@ class ReportingService:
     async def audit_summary(
         self, tenant_id: str, *, start_epoch: int | None = None, end_epoch: int | None = None
     ) -> dict:
-        base = select(AuditEventRow).where(AuditEventRow.tenant_id == tenant_id)
+        filters = [AuditEventRow.tenant_id == tenant_id]
         if start_epoch is not None:
-            base = base.where(AuditEventRow.occurred_at_epoch >= start_epoch)
+            filters.append(AuditEventRow.occurred_at_epoch >= start_epoch)
         if end_epoch is not None:
-            base = base.where(AuditEventRow.occurred_at_epoch < end_epoch)
+            filters.append(AuditEventRow.occurred_at_epoch < end_epoch)
         async with self._sessions() as session:
             total = await session.scalar(
-                select(func.count()).select_from(base.subquery())
+                select(func.count()).select_from(
+                    select(AuditEventRow.event_id).where(*filters).subquery()
+                )
             )
             type_rows = (
                 await session.execute(
                     select(AuditEventRow.event_type, func.count())
-                    .where(AuditEventRow.tenant_id == tenant_id)
+                    .where(*filters)
                     .group_by(AuditEventRow.event_type)
                 )
             ).all()
             outcome_rows = (
                 await session.execute(
                     select(AuditEventRow.outcome, func.count())
-                    .where(AuditEventRow.tenant_id == tenant_id)
+                    .where(*filters)
                     .group_by(AuditEventRow.outcome)
                 )
             ).all()
