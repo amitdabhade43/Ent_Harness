@@ -1,0 +1,111 @@
+"""Runtime tool gateway: schema validation and authorization before connector invocation."""
+
+from typing import Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, ValidationError
+
+from harness.integrations.base import ConnectorExecutionContext, ConnectorRegistry
+from harness.security.authorization import AuthorizationGateway
+from harness.security.models import AuthorizationPolicy, PrincipalContext, ToolAuthorizationRequest
+from harness.tools.contracts import ToolContract
+from harness.tools.registry import ToolRegistry
+
+
+class ToolInvocationError(RuntimeError):
+    pass
+
+
+class ToolAccessDenied(ToolInvocationError):
+    pass
+
+
+class ToolApprovalRequired(ToolInvocationError):
+    pass
+
+
+class ToolInputInvalid(ToolInvocationError):
+    pass
+
+
+class ToolOutputInvalid(ToolInvocationError):
+    pass
+
+
+class ToolGateway:
+    """The only supported path from an agent/runtime to a connector tool."""
+
+    def __init__(
+        self,
+        tools: ToolRegistry,
+        connectors: ConnectorRegistry,
+        authorization: AuthorizationGateway,
+    ) -> None:
+        self._tools = tools
+        self._connectors = connectors
+        self._authorization = authorization
+
+    async def invoke(
+        self,
+        *,
+        principal: PrincipalContext,
+        policy: AuthorizationPolicy,
+        tool_id: str,
+        payload: dict[str, Any],
+        trace_id: str,
+        action_id: str,
+    ) -> dict[str, Any]:
+        contract: ToolContract = self._tools.get(tool_id)
+        if not contract.enabled:
+            raise ToolAccessDenied("Tool is disabled by platform administration.")
+
+        try:
+            Draft202012Validator.check_schema(contract.input_schema)
+            Draft202012Validator(contract.input_schema).validate(payload)
+        except (SchemaError, ValidationError) as exc:
+            raise ToolInputInvalid("Tool input does not match the registered schema.") from exc
+
+        resource_ref = None
+        if contract.resource_ref_field:
+            value = payload.get(contract.resource_ref_field)
+            resource_ref = value if isinstance(value, str) else None
+
+        decision = self._authorization.authorize(
+            principal,
+            ToolAuthorizationRequest(
+                tool_id=contract.tool_id,
+                permission=contract.permission,
+                tenant_id=principal.tenant_id,
+                risk=contract.risk,
+                resource_ref=resource_ref,
+                resource_scope_required=contract.resource_scope_required,
+            ),
+            policy,
+        )
+        if decision.effect == "DENY":
+            raise ToolAccessDenied(f"{decision.reason_code}: {decision.reason}")
+        if decision.effect == "REQUIRE_APPROVAL":
+            raise ToolApprovalRequired(f"{decision.reason_code}: approval must be completed first.")
+
+        connector = self._connectors.get(contract.integration_id)
+        context = ConnectorExecutionContext(
+            principal=principal,
+            trace_id=trace_id,
+            action_id=action_id,
+        )
+        result = await connector.invoke(contract.operation_id, payload, context)
+
+        try:
+            Draft202012Validator.check_schema(contract.output_schema)
+            Draft202012Validator(contract.output_schema).validate(result)
+        except (SchemaError, ValidationError) as exc:
+            raise ToolOutputInvalid("Connector result does not match the registered output schema.") from exc
+
+        return {
+            "tool_id": contract.tool_id,
+            "integration_id": contract.integration_id,
+            "operation_id": contract.operation_id,
+            "action_id": action_id,
+            "policy_version": decision.policy_version,
+            "result": result,
+        }

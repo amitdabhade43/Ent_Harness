@@ -1,0 +1,1 @@
+"""NinjaOne integration adapter."""
