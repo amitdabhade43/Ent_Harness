@@ -1,5 +1,6 @@
 """Tenant-aware, fixed-origin NinjaOne REST transport."""
 
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -45,8 +46,10 @@ class NinjaOneHTTPTransport:
         payload: dict[str, Any],
         context: ConnectorExecutionContext,
     ) -> dict[str, Any]:
-        if method.upper() != "GET":
-            raise NinjaOneHTTPError("Phase 11 only enables reviewed read-only NinjaOne operations.")
+        normalized_method = method.upper()
+        script_match = re.fullmatch(r"/v2/device/([1-9][0-9]*)/script/run", path)
+        if normalized_method not in {"GET", "POST"}:
+            raise NinjaOneHTTPError("NinjaOne transport method is not permitted.")
         if (
             not path.startswith("/v2/")
             or path.startswith("//")
@@ -54,8 +57,27 @@ class NinjaOneHTTPTransport:
             or any(part in {".", ".."} for part in path.split("/"))
             or "?" in path
             or "#" in path
+            or (normalized_method == "POST" and script_match is None)
+            or (normalized_method == "GET" and path.endswith("/script/run"))
         ):
             raise NinjaOneHTTPError("NinjaOne operation path is not permitted.")
+        if normalized_method == "POST":
+            run_as = payload.get("runAs")
+            script_id = payload.get("id")
+            if (
+                set(payload) != {"type", "id", "runAs"}
+                or payload.get("type") != "SCRIPT"
+                or isinstance(script_id, bool)
+                or not isinstance(script_id, int)
+                or script_id <= 0
+                or not isinstance(run_as, str)
+                or not run_as.strip()
+                or len(run_as) > 256
+                or not run_as.isprintable()
+                or context.principal.principal_type != "technician"
+                or not context.principal.session_id
+            ):
+                raise NinjaOneHTTPError("NinjaOne script submission envelope is invalid.")
         integration_id = context.integration_id
         if integration_id != "ninjaone":
             raise NinjaOneHTTPError("NinjaOne integration binding is invalid.")
@@ -66,6 +88,8 @@ class NinjaOneHTTPTransport:
             })
             if row is None or not row.enabled or row.vendor.lower() != "ninjaone":
                 raise NinjaOneHTTPError("NinjaOne integration is unavailable for this tenant.")
+            if normalized_method == "POST" and row.auth_mode != "delegated":
+                raise NinjaOneHTTPError("NinjaOne script submission requires technician-delegated OAuth.")
             base_url = row.base_url.rstrip("/")
         parsed = urlparse(base_url)
         if (
@@ -83,27 +107,64 @@ class NinjaOneHTTPTransport:
             raise NinjaOneHTTPError(str(exc)) from exc
         if not token or any(character in token for character in "\r\n"):
             raise NinjaOneHTTPError("NinjaOne token provider returned an invalid access token.")
-        params = _validated_query(payload)
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "X-Correlation-ID": context.trace_id,
+        }
         try:
-            response = await self._client.get(
-                f"{base_url}{path}",
-                params=params,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/json",
-                    "X-Correlation-ID": context.trace_id,
-                },
-            )
+            if normalized_method == "GET":
+                response = await self._client.get(
+                    f"{base_url}{path}",
+                    params=_validated_query(payload),
+                    headers=headers,
+                )
+            else:
+                response = await self._client.post(
+                    f"{base_url}{path}",
+                    json=payload,
+                    headers=headers,
+                )
         except httpx.TimeoutException as exc:
-            raise NinjaOneHTTPError("NinjaOne request timed out; no write operation was attempted.") from exc
+            if normalized_method == "POST":
+                raise NinjaOneHTTPError(
+                    "NinjaOne script submission timed out; the outcome is unknown and must not be retried automatically."
+                ) from exc
+            raise NinjaOneHTTPError("NinjaOne read request timed out.") from exc
         except httpx.HTTPError as exc:
+            if normalized_method == "POST":
+                raise NinjaOneHTTPError(
+                    "NinjaOne script submission failed at the network boundary; the outcome may be unknown."
+                ) from exc
             raise NinjaOneHTTPError("NinjaOne network request failed.") from exc
         if response.status_code == 429:
-            raise NinjaOneHTTPError("NinjaOne rate limit reached; retry after the supplied Retry-After interval.")
+            raise NinjaOneHTTPError("NinjaOne rate limit reached; inspect the vendor response before retrying.")
         if response.status_code in {401, 403}:
             raise NinjaOneHTTPError(f"NinjaOne rejected the integration identity (HTTP {response.status_code}).")
-        if normalized_method == "POST" and not 200 <= response.status_code < 300:
-            raise NinjaOneHTTPError(f"NinjaOne rejected the script submission (HTTP {response.status_code}).")
+        if normalized_method == "POST":
+            if not 200 <= response.status_code < 300:
+                raise NinjaOneHTTPError(f"NinjaOne rejected the script submission (HTTP {response.status_code}).")
+            device_id = int(script_match.group(1)) if script_match else 0
+            if response.status_code == 204 or not response.content:
+                return {
+                    "accepted": True,
+                    "http_status": response.status_code,
+                    "device_id": device_id,
+                    "completion_confirmed": False,
+                }
+            try:
+                vendor_result = response.json()
+            except ValueError as exc:
+                raise NinjaOneHTTPError(
+                    "NinjaOne accepted the script request but returned an unsupported response body."
+                ) from exc
+            return {
+                "accepted": True,
+                "http_status": response.status_code,
+                "device_id": device_id,
+                "completion_confirmed": False,
+                "response": vendor_result if isinstance(vendor_result, dict) else {},
+            }
         if response.is_error:
             raise NinjaOneHTTPError(f"NinjaOne rejected the API request (HTTP {response.status_code}).")
         if response.status_code == 204 or not response.content:
@@ -117,6 +178,7 @@ class NinjaOneHTTPTransport:
         if isinstance(result, dict):
             return result
         raise NinjaOneHTTPError("NinjaOne returned an unsupported response shape.")
+
 
 
 def _validated_query(payload: dict[str, Any]) -> dict[str, Any]:

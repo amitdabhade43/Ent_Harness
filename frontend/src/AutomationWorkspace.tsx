@@ -29,6 +29,8 @@ type PendingSubmission = {
   run_as: string;
   action_summary: string;
   status: string;
+  expires_at_epoch: number;
+  required_approver_roles: string[];
 };
 type Connection = { connected: boolean; expires_at_epoch?: number | null; scopes?: string[] };
 
