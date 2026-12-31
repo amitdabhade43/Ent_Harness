@@ -208,7 +208,7 @@ Registering integration metadata does not automatically connect a vendor API. Th
 Windows PowerShell:
 
     py -3.12 -m venv .venv
-    .\\.venv\\Scripts\\Activate.ps1
+    .\.venv\Scripts\Activate.ps1
     python -m pip install -e ".[dev,workflow,postgres-checkpoint]"
     Copy-Item .env.example .env
 
@@ -267,7 +267,7 @@ Frontend production build:
 
 GitHub Actions runs backend installation, Ruff, pytest/coverage, Alembic migration validation, pip-audit and the frontend production build.
 
-The Phase 9 baseline had a verified green run with 41 backend tests, 84% reported coverage, successful migration validation, dependency audit and frontend build. Phase 9A adds new tests and a new migration; its own branch workflow must pass before the phase is considered accepted.
+The Phase 9 baseline passed with 41 backend tests and 84% reported coverage. Phase 9A's verified run passed with 49 backend tests, 77% total coverage, Ruff lint, Alembic migration validation, pip-audit and the React/TypeScript production build. See the [Phase 9A GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52943242372). The verified Phase 9A branch head for that run is `4a3d34eb15220ffe390bac142f9567e964506aa6`.
 
 Branches are cumulative. Keep main unchanged until code review and explicit merge approval. Do not force-push phase history. A green CI run is necessary but does not prove production readiness.
 
