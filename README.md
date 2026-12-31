@@ -434,6 +434,19 @@ The React Automation Workspace provides the technician selection/request/status 
 - Live non-production tenant execution and vendor-side permission testing remain required before enabling in production.
 - Full supervisor-to-specialist dispatch and streamed AG-UI event integration remain future work.
 
+### Phase 12 CI verification
+
+Verified on commit [`8da233b`](https://github.com/amitdabhade43/Ent_Harness/commit/8da233b467df4647d1975b3bd6521b5f8ad8e1a4):
+
+- GitHub Actions: [run 52957619825 — successful](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52957619825).
+- Backend: 71 tests passed; 73% coverage.
+- Ruff lint: passed.
+- Alembic migration validation: passed through `0003_ninjaone_oauth` (Phase 12 adds no schema migration).
+- Dependency audit: pip-audit reported no known vulnerabilities.
+- Frontend production build: passed.
+
+CI uses mocked NinjaOne HTTP responses; live delegated consent, vendor-side permissions and a non-production device submission remain deployment acceptance tasks.
+
 ## 9. Local development
 
 ### Backend

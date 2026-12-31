@@ -62,7 +62,17 @@ The Phase 12 regression tests cover:
 - Admin catalogue defaults and rejection of script-tool enablement for M2M mode.
 - Existing Phase 11 OAuth, read API, MCP and admin tests remain part of the CI suite.
 
-CI verification is run against the Phase 12 branch before this release is considered complete.
+## CI verification
+
+Verified on commit [`8da233b`](https://github.com/amitdabhade43/Ent_Harness/commit/8da233b467df4647d1975b3bd6521b5f8ad8e1a4). [GitHub Actions run 52957619825](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52957619825) completed successfully:
+
+- 71 backend tests passed; 73% coverage.
+- Ruff lint passed.
+- Alembic migration validation passed through `0003_ninjaone_oauth`.
+- pip-audit reported no known vulnerabilities.
+- Frontend production build passed.
+
+The CI run uses mocked NinjaOne HTTP responses. Live delegated OAuth consent, vendor-side permission verification and a non-production script submission remain required before enabling the operation in production.
 
 ## Operational limitations
 
