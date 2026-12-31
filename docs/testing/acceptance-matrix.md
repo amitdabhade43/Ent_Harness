@@ -29,3 +29,23 @@ These are mandatory release gates. Tests must include unit, integration, authori
 | COMP-001 | Compliance control references evidence | Evidence source, timestamp, owner and integrity metadata available |
 
 A phase may add more tests but must not weaken these gates. Do not mark a test as passed unless it was executed and the result is recorded.
+
+
+## Phase 9A administration acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| ADM-001 | Platform Owner creates/updates a user mapping | Tenant-scoped record and same-transaction audit event |
+| ADM-002 | Tenant admin attempts to assign platform-owner locally | Rejected; Platform Owner remains IdP-controlled |
+| ADM-003 | Pending or disabled local user presents valid OIDC token | Request denied |
+| ADM-004 | Local role is disabled after assignment | Role is excluded from principal context/effective access |
+| ADM-005 | Role references an unknown permission | Rejected; no grant is persisted |
+| ADM-006 | Admin sends a different tenant ID in request payload | No tenant override is accepted; server tenant remains authoritative |
+| ADM-007 | Integration config contains a token/password/API key | Request rejected; secret-manager reference required |
+| ADM-008 | Enabled state-changing tool has no verifier identifier | Tool cannot be enabled |
+| ADM-009 | Specialist allowlist includes disabled or unknown tool | Request rejected |
+| ADM-010 | Two policy versions are activated for one tenant | Only one active version remains |
+| ADM-011 | Admin mutation fails before transaction commit | Admin record and audit event both roll back |
+| ADM-012 | API is called without configured database | Admin endpoint returns service unavailable |
+| ADM-013 | User/role/tool/integration query crosses tenant boundary | No cross-tenant row is returned |
+| ADM-014 | Model provider default references missing/disabled provider | Setting change rejected |
