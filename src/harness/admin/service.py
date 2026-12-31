@@ -13,7 +13,6 @@ from uuid import uuid4
 
 from jsonschema import Draft202012Validator
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from harness.governance.audit import (
@@ -116,6 +115,11 @@ def _now() -> int:
     return int(time.time())
 
 
+def _validate_email(value: str) -> None:
+    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value.strip()):
+        raise AdminValidationError("A valid email address is required.")
+
+
 def _validate_permission_ids(permission_ids: list[str] | tuple[str, ...]) -> None:
     unknown = sorted(set(permission_ids) - KNOWN_PERMISSIONS)
     if unknown:
@@ -202,11 +206,7 @@ def _append_audit(
         "source": redact_metadata(event.source),
         "data": redact_metadata(event.data),
     })
-    head = session.sync_session  # mark the async session as transaction-scoped; no external write
-    del head
-    # The row lock serializes normal append operations for a tenant after the first event.
-    # Concurrent first writes are protected by the unique tenant primary key on the head row.
-    # Use a synchronous-looking session operation through the async API below.
+    # Audit insertion is flushed into the same transaction as the admin mutation.
     session.info.setdefault("admin_audit_events", []).append(safe_event)
 
 
@@ -323,6 +323,7 @@ class AdminControlPlane:
         now = _now()
         if not data["principal_id"].strip():
             raise AdminValidationError("principal_id cannot be blank.")
+        _validate_email(data["email"])
         async with self._sessions() as session, session.begin():
             existing = await session.get(AdminUserRow, {
                 "tenant_id": self.tenant_id,
@@ -330,6 +331,12 @@ class AdminControlPlane:
             })
             if existing:
                 raise AdminConflict("A tenant user mapping already exists for this identity.")
+            duplicate_email = await session.scalar(select(AdminUserRow).where(
+                AdminUserRow.tenant_id == self.tenant_id,
+                AdminUserRow.email == data["email"].strip().lower(),
+            ))
+            if duplicate_email:
+                raise AdminConflict("This email address is already mapped in the tenant.")
             row = AdminUserRow(
                 tenant_id=self.tenant_id,
                 principal_id=data["principal_id"],
@@ -360,6 +367,8 @@ class AdminControlPlane:
         changed = {key: value for key, value in patch.items() if value is not None}
         if not changed:
             raise AdminValidationError("At least one user field must be supplied.")
+        if "email" in changed:
+            _validate_email(changed["email"])
         async with self._sessions() as session, session.begin():
             row = await session.get(AdminUserRow, {
                 "tenant_id": self.tenant_id,
@@ -841,7 +850,8 @@ class AdminControlPlane:
             })
             if row is None:
                 raise AdminNotFound("Integration was not found.")
-            if changed.get("enabled") is True and row.auth_mode != "none":
+            auth_mode = changed.get("auth_mode", row.auth_mode)
+            if changed.get("enabled") is True and auth_mode != "none":
                 credential_ref = changed.get("credential_ref", row.credential_ref)
                 if not credential_ref:
                     raise AdminValidationError("Enabled authenticated integrations require a credential reference.")
@@ -949,7 +959,13 @@ class AdminControlPlane:
                 AdminUserRoleRow.tenant_id == self.tenant_id,
                 AdminUserRoleRow.principal_id == target_principal_id,
             ))).all()
-            role_ids = [row.role_id for row in assignments]
+            assigned_role_ids = [row.role_id for row in assignments]
+            enabled_roles = (await session.scalars(select(AdminRoleRow).where(
+                AdminRoleRow.tenant_id == self.tenant_id,
+                AdminRoleRow.role_id.in_(assigned_role_ids) if assigned_role_ids else False,
+                AdminRoleRow.enabled.is_(True),
+            ))).all() if assigned_role_ids else []
+            role_ids = [row.role_id for row in enabled_roles]
             role_grants = (await session.scalars(select(AdminRolePermissionRow).where(
                 AdminRolePermissionRow.tenant_id == self.tenant_id,
                 AdminRolePermissionRow.role_id.in_(role_ids) if role_ids else False,
@@ -1074,6 +1090,9 @@ class AdminControlPlane:
         _validate_https_url(data["base_url"], allow_local_http=True)
         _validate_credential_ref(data["credential_ref"])
         _reject_secret_values(data["settings_json"])
+        if data["enabled"] and data["provider_type"] in {"openai", "azure_openai", "anthropic"}:
+            if not data["credential_ref"]:
+                raise AdminValidationError("Enabled hosted model providers require a credential reference.")
         async with self._sessions() as session, session.begin():
             row = await session.get(AdminModelProviderRow, {
                 "tenant_id": self.tenant_id, "provider_id": data["provider_id"]
@@ -1121,6 +1140,12 @@ class AdminControlPlane:
         if isinstance(value, int) and not isinstance(value, bool) and value < 0:
             raise AdminValidationError("Numeric settings cannot be negative.")
         async with self._sessions() as session, session.begin():
+            if setting_key == "default_model_provider":
+                provider = await session.get(AdminModelProviderRow, {
+                    "tenant_id": self.tenant_id, "provider_id": value
+                })
+                if provider is None or not provider.enabled:
+                    raise AdminValidationError("The default model provider must exist and be enabled.")
             row = await session.get(AdminSettingRow, {
                 "tenant_id": self.tenant_id, "setting_key": setting_key
             })
