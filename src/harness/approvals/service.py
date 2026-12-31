@@ -65,12 +65,12 @@ def compute_action_hash(
     action_id: str,
     policy_version: str,
 ) -> str:
-    """Hash the complete normalized operation envelope; raw parameters are never persisted."""
+    """Hash the full normalized operation envelope without persisting raw parameters."""
 
     resource_ref = None
     if contract.resource_ref_field:
-        value = payload.get(contract.resource_ref_field)
-        resource_ref = value if isinstance(value, str) else None
+        candidate = payload.get(contract.resource_ref_field)
+        resource_ref = candidate if isinstance(candidate, str) else None
     canonical = {
         "tenant_id": principal.tenant_id,
         "principal_id": principal.principal_id,
@@ -109,6 +109,8 @@ def _to_envelope(row: ApprovalRow) -> ApprovalEnvelope:
 
 
 class SQLAlchemyApprovalRepository:
+    """Transactional repository; row locks enforce one-time decision/consumption."""
+
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
 
@@ -189,7 +191,7 @@ class SQLAlchemyApprovalRepository:
             if row is None or row.tenant_id != tenant_id:
                 raise ApprovalNotFound("Approval record was not found in this tenant.")
             if row.status != "approved":
-                raise ApprovalMismatch("Approval is not in the approved state or was already consumed.")
+                raise ApprovalMismatch("Approval is not approved or was already consumed.")
             if now_epoch >= row.expires_at_epoch:
                 row.status = "expired"
                 expired = True
@@ -209,6 +211,65 @@ class SQLAlchemyApprovalRepository:
         assert result is not None
         return result
 
+
+class ApprovalService:
+    def __init__(
+        self,
+        repository: SQLAlchemyApprovalRepository,
+        *,
+        default_ttl_seconds: int = 900,
+        require_separation_of_duties: bool = True,
+    ) -> None:
+        if default_ttl_seconds < 60:
+            raise ValueError("Approval TTL must be at least 60 seconds.")
+        self._repository = repository
+        self._ttl = default_ttl_seconds
+        self._separation = require_separation_of_duties
+
+    async def create(
+        self,
+        *,
+        requester: PrincipalContext,
+        contract: ToolContract,
+        payload: dict,
+        action_id: str,
+        policy_version: str,
+        action_summary: str,
+        required_approver_roles: tuple[str, ...],
+        now_epoch: int | None = None,
+    ) -> ApprovalEnvelope:
+        if not requester.authenticated:
+            raise ApprovalNotAuthorized("Authenticated requester required.")
+        if not required_approver_roles:
+            raise ApprovalNotAuthorized("At least one approver role must be configured.")
+        now = now_epoch if now_epoch is not None else int(time.time())
+        resource_ref = None
+        if contract.resource_ref_field:
+            candidate = payload.get(contract.resource_ref_field)
+            resource_ref = candidate if isinstance(candidate, str) else None
+        envelope = ApprovalEnvelope(
+            approval_id=str(uuid4()),
+            tenant_id=requester.tenant_id,
+            requester_id=requester.principal_id,
+            delegated_identity_id=requester.delegated_identity_id,
+            action_id=action_id,
+            tool_id=contract.tool_id,
+            operation_id=contract.operation_id,
+            resource_ref=resource_ref,
+            parameters_hash=compute_action_hash(
+                principal=requester,
+                contract=contract,
+                payload=payload,
+                action_id=action_id,
+                policy_version=policy_version,
+            ),
+            policy_version=policy_version,
+            action_summary=action_summary,
+            required_approver_roles=required_approver_roles,
+            expires_at_epoch=now + self._ttl,
+            status="pending",
+        )
+        return await self._repository.create(envelope)
 
     async def decide(
         self,
@@ -266,9 +327,3 @@ class SQLAlchemyApprovalRepository:
             policy_version=policy_version,
             now_epoch=now,
         )
-
-
-# Repository methods kept below the service in this module to centralize the SQL transaction
-# semantics for approval decisions and one-time consumption.
-
-
