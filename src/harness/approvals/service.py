@@ -119,7 +119,8 @@ class SQLAlchemyApprovalRepository:
             row = ApprovalRow(**values)
             session.add(row)
             await session.flush()
-            return _to_envelope(row)
+            result = _to_envelope(row)
+        return result
 
     async def get(self, approval_id: str) -> ApprovalEnvelope:
         async with self._sessions() as session:
@@ -138,6 +139,8 @@ class SQLAlchemyApprovalRepository:
         reason: str | None,
         now_epoch: int,
     ) -> ApprovalEnvelope:
+        expired = False
+        result: ApprovalEnvelope | None = None
         async with self._sessions() as session, session.begin():
             row = await session.scalar(
                 select(ApprovalRow)
@@ -151,13 +154,18 @@ class SQLAlchemyApprovalRepository:
             if now_epoch >= row.expires_at_epoch:
                 row.status = "expired"
                 row.decision_at_epoch = now_epoch
-                raise ApprovalExpired("Approval has expired.")
-            row.status = decision
-            row.approver_id = approver_id
-            row.decision_at_epoch = now_epoch
-            row.decision_reason = reason
+                expired = True
+            else:
+                row.status = decision
+                row.approver_id = approver_id
+                row.decision_at_epoch = now_epoch
+                row.decision_reason = reason
             await session.flush()
-            return _to_envelope(row)
+            result = _to_envelope(row)
+        if expired:
+            raise ApprovalExpired("Approval has expired.")
+        assert result is not None
+        return result
 
     async def consume(
         self,
@@ -170,6 +178,8 @@ class SQLAlchemyApprovalRepository:
         policy_version: str,
         now_epoch: int,
     ) -> ApprovalEnvelope:
+        expired = False
+        result: ApprovalEnvelope | None = None
         async with self._sessions() as session, session.begin():
             row = await session.scalar(
                 select(ApprovalRow)
@@ -182,74 +192,23 @@ class SQLAlchemyApprovalRepository:
                 raise ApprovalMismatch("Approval is not in the approved state or was already consumed.")
             if now_epoch >= row.expires_at_epoch:
                 row.status = "expired"
-                raise ApprovalExpired("Approval has expired.")
-            if (
+                expired = True
+            elif (
                 row.requester_id != requester_id
                 or row.action_id != action_id
                 or row.parameters_hash != parameters_hash
                 or row.policy_version != policy_version
             ):
                 raise ApprovalMismatch("Approval does not match the exact action and current policy.")
-            row.status = "consumed"
+            else:
+                row.status = "consumed"
             await session.flush()
-            return _to_envelope(row)
+            result = _to_envelope(row)
+        if expired:
+            raise ApprovalExpired("Approval has expired.")
+        assert result is not None
+        return result
 
-
-class ApprovalService:
-    def __init__(
-        self,
-        repository: SQLAlchemyApprovalRepository,
-        *,
-        default_ttl_seconds: int = 900,
-        require_separation_of_duties: bool = True,
-    ) -> None:
-        if default_ttl_seconds < 60:
-            raise ValueError("Approval TTL must be at least 60 seconds.")
-        self._repository = repository
-        self._ttl = default_ttl_seconds
-        self._separation = require_separation_of_duties
-
-    async def create(
-        self,
-        *,
-        requester: PrincipalContext,
-        contract: ToolContract,
-        payload: dict,
-        action_id: str,
-        policy_version: str,
-        action_summary: str,
-        required_approver_roles: tuple[str, ...],
-        now_epoch: int | None = None,
-    ) -> ApprovalEnvelope:
-        if not requester.authenticated:
-            raise ApprovalNotAuthorized("Authenticated requester required.")
-        if not required_approver_roles:
-            raise ApprovalNotAuthorized("At least one approver role must be configured.")
-        now = now_epoch if now_epoch is not None else int(time.time())
-        resource_ref = None
-        if contract.resource_ref_field:
-            candidate = payload.get(contract.resource_ref_field)
-            resource_ref = candidate if isinstance(candidate, str) else None
-        envelope = ApprovalEnvelope(
-            approval_id=str(uuid4()),
-            tenant_id=requester.tenant_id,
-            requester_id=requester.principal_id,
-            delegated_identity_id=requester.delegated_identity_id,
-            action_id=action_id,
-            tool_id=contract.tool_id,
-            operation_id=contract.operation_id,
-            resource_ref=resource_ref,
-            parameters_hash=compute_action_hash(
-                principal=requester, contract=contract, payload=payload,
-                action_id=action_id, policy_version=policy_version,
-            ),
-            policy_version=policy_version,
-            action_summary=action_summary,
-            required_approver_roles=required_approver_roles,
-            expires_at_epoch=now + self._ttl,
-            status="pending",
-        )
-        return await self._repository.create(envelope)
 
     async def decide(
         self,
@@ -292,8 +251,11 @@ class ApprovalService:
     ) -> ApprovalEnvelope:
         now = now_epoch if now_epoch is not None else int(time.time())
         action_hash = compute_action_hash(
-            principal=requester, contract=contract, payload=payload,
-            action_id=action_id, policy_version=policy_version,
+            principal=requester,
+            contract=contract,
+            payload=payload,
+            action_id=action_id,
+            policy_version=policy_version,
         )
         return await self._repository.consume(
             approval_id=approval_id,
@@ -304,3 +266,9 @@ class ApprovalService:
             policy_version=policy_version,
             now_epoch=now,
         )
+
+
+# Repository methods kept below the service in this module to centralize the SQL transaction
+# semantics for approval decisions and one-time consumption.
+
+
