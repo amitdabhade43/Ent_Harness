@@ -116,7 +116,7 @@ def _now() -> int:
 
 
 def _validate_email(value: str) -> None:
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", value.strip()):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value.strip()):
         raise AdminValidationError("A valid email address is required.")
 
 
