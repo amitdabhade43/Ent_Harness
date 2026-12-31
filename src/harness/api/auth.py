@@ -2,31 +2,49 @@
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from harness.persistence.models import AdminUserRow
+from harness.persistence.models import AdminRoleRow, AdminUserRoleRow, AdminUserRow
 from harness.security.models import PrincipalContext
 from harness.security.oidc import AuthenticationError, AuthenticationNotConfigured
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-async def _enforce_local_user_status(
+async def _resolve_local_identity(
     session_factory: async_sessionmaker[AsyncSession] | None,
     principal: PrincipalContext,
-) -> None:
+) -> PrincipalContext:
+    """Apply the tenant's active local mapping and enabled role assignments."""
+
     if session_factory is None:
-        return
+        return principal
     async with session_factory() as session:
         mapping = await session.get(AdminUserRow, {
             "tenant_id": principal.tenant_id,
             "principal_id": principal.principal_id,
         })
-    if mapping is not None and mapping.status != "active":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This identity is not active in the tenant administration directory.",
-        )
+        if mapping is None:
+            return principal
+        if mapping.status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This identity is not active in the tenant administration directory.",
+            )
+        assignments = (await session.scalars(select(AdminUserRoleRow).where(
+            AdminUserRoleRow.tenant_id == principal.tenant_id,
+            AdminUserRoleRow.principal_id == principal.principal_id,
+        ))).all()
+        role_ids = [assignment.role_id for assignment in assignments]
+        enabled_roles = (await session.scalars(select(AdminRoleRow).where(
+            AdminRoleRow.tenant_id == principal.tenant_id,
+            AdminRoleRow.role_id.in_(role_ids) if role_ids else False,
+            AdminRoleRow.enabled.is_(True),
+        ))).all() if role_ids else []
+    merged_roles = set(principal.roles)
+    merged_roles.update(role.role_id for role in enabled_roles)
+    return principal.model_copy(update={"roles": tuple(sorted(merged_roles))})
 
 
 async def require_principal(
@@ -53,7 +71,7 @@ async def require_principal(
         ) from exc
 
     try:
-        await _enforce_local_user_status(
+        return await _resolve_local_identity(
             getattr(request.app.state, "session_factory", None), principal
         )
     except HTTPException:
@@ -61,9 +79,8 @@ async def require_principal(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Tenant identity status could not be verified.",
+            detail="Tenant identity and role status could not be verified.",
         ) from exc
-    return principal
 
 
 def require_platform_owner(
