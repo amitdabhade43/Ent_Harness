@@ -29,7 +29,7 @@ def test_admin_rejects_non_owner_role():
         principal_id="tech-1", tenant_id="tenant-a",
         principal_type="technician", roles=("helpdesk",), authenticated=True,
     )
-    app = create_app(Settings(app_env="test"), oidc_authenticator=FakeAuthenticator(principal))
+    app = create_app(Settings(app_env="test", database_url=""), oidc_authenticator=FakeAuthenticator(principal))
     response = TestClient(app).get(
         "/api/v1/admin/whoami", headers={"Authorization": "Bearer valid-test-token"}
     )
@@ -42,7 +42,7 @@ def test_owner_api_returns_only_verified_context_and_capability_status():
         principal_type="administrator", roles=("platform-owner",), session_id="sid-1",
         authenticated=True,
     )
-    app = create_app(Settings(app_env="test"), oidc_authenticator=FakeAuthenticator(principal))
+    app = create_app(Settings(app_env="test", database_url=""), oidc_authenticator=FakeAuthenticator(principal))
     client = TestClient(app)
     headers = {"Authorization": "Bearer valid-test-token"}
     whoami = client.get("/api/v1/admin/whoami", headers=headers)
@@ -56,7 +56,7 @@ def test_owner_api_returns_only_verified_context_and_capability_status():
 
 
 def test_security_headers_are_present():
-    response = TestClient(create_app(Settings(app_env="test"))).get("/health/live")
+    response = TestClient(create_app(Settings(app_env="test", database_url=""))).get("/health/live")
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Cache-Control"] == "no-store"
