@@ -49,6 +49,19 @@ Frontend:
     npm install
     npm run build
 
-## Exit gate
+## CI verification
 
-Phase 9A is accepted only after the new CI run passes: lint, complete test suite, migrations and frontend build. Then perform a non-production IdP test, PostgreSQL concurrency test for audit sequencing, and a security review of local role propagation and admin route access.
+Verified on December 31, 2026, at branch head `4a3d34eb15220ffe390bac142f9567e964506aa6`:
+
+- 49 backend tests passed.
+- 77% total backend coverage reported.
+- Ruff lint passed.
+- Alembic migration validation passed, including migration `0002_admin_control_plane`.
+- pip-audit passed.
+- React/TypeScript production build passed.
+
+[View the successful GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52943242372).
+
+## Remaining production acceptance
+
+The green CI run verifies the repository build and automated tests. Before production, perform a non-production IdP test, PostgreSQL concurrency test for audit sequencing, and a security review of local role propagation and admin route access. Complete the production-readiness checklist, including secret manager integration, WORM audit export, browser OIDC login, runtime catalogue loading and live connector validation.
