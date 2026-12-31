@@ -114,3 +114,188 @@ class ComplianceAssessmentRow(Base):
     assessed_by: Mapped[str] = mapped_column(String(128), nullable=False)
     assessed_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AdminUserRow(Base):
+    __tablename__ = "admin_users"
+    __table_args__ = (
+        Index("ix_admin_users_tenant_status", "tenant_id", "status"),
+        UniqueConstraint("tenant_id", "email", name="uq_admin_user_tenant_email"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminRoleRow(Base):
+    __tablename__ = "admin_roles"
+    __table_args__ = (Index("ix_admin_roles_tenant_enabled", "tenant_id", "enabled"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    role_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
+    is_system: Mapped[bool] = mapped_column(default=False, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminUserRoleRow(Base):
+    __tablename__ = "admin_user_roles"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    role_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    assigned_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    assigned_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminRolePermissionRow(Base):
+    __tablename__ = "admin_role_permissions"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    role_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    permission_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    granted_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    granted_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminUserPermissionRow(Base):
+    __tablename__ = "admin_user_permissions"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    permission_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    effect: Mapped[str] = mapped_column(String(12), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    granted_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminResourceScopeRow(Base):
+    __tablename__ = "admin_resource_scopes"
+    __table_args__ = (Index("ix_admin_scopes_tenant_subject", "tenant_id", "subject_type", "subject_id"),)
+
+    scope_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    subject_type: Mapped[str] = mapped_column(String(12), nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    resource_ref: Mapped[str] = mapped_column(String(512), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminToolRow(Base):
+    __tablename__ = "admin_tools"
+    __table_args__ = (Index("ix_admin_tools_tenant_enabled", "tenant_id", "enabled"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    tool_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    integration_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    operation_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    risk: Mapped[str] = mapped_column(String(24), nullable=False)
+    permission: Mapped[str] = mapped_column(String(160), nullable=False)
+    input_schema: Mapped[dict] = mapped_column(JSON, nullable=False)
+    output_schema: Mapped[dict] = mapped_column(JSON, nullable=False)
+    resource_scope_required: Mapped[bool] = mapped_column(default=False, nullable=False)
+    resource_ref_field: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    idempotency: Mapped[str] = mapped_column(String(32), nullable=False, default="never_retry")
+    verification_tool_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminSpecialistRow(Base):
+    __tablename__ = "admin_specialists"
+    __table_args__ = (Index("ix_admin_specialists_tenant_enabled", "tenant_id", "enabled"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    specialist_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    responsibility: Mapped[str] = mapped_column(Text, nullable=False)
+    execution_mode: Mapped[str] = mapped_column(String(24), nullable=False)
+    allowed_tool_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    can_delegate: Mapped[bool] = mapped_column(default=False, nullable=False)
+    max_delegation_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    max_model_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminIntegrationRow(Base):
+    __tablename__ = "admin_integrations"
+    __table_args__ = (Index("ix_admin_integrations_tenant_enabled", "tenant_id", "enabled"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    integration_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    vendor: Mapped[str] = mapped_column(String(96), nullable=False)
+    product: Mapped[str] = mapped_column(String(96), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    auth_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    credential_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    config_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminPolicyRow(Base):
+    __tablename__ = "admin_policies"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "policy_id", "version", name="uq_admin_policy_version"),
+        Index("ix_admin_policies_tenant_status", "tenant_id", "status"),
+    )
+
+    policy_row_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    policy_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    definition_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminModelProviderRow(Base):
+    __tablename__ = "admin_model_providers"
+    __table_args__ = (Index("ix_admin_models_tenant_enabled", "tenant_id", "enabled"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    provider_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    provider_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    credential_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    settings_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AdminSettingRow(Base):
+    __tablename__ = "admin_settings"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    setting_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    value_json: Mapped[object] = mapped_column(JSON, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
