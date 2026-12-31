@@ -82,15 +82,15 @@ class SQLAlchemyExecutionRepository:
                 session.add(row)
                 await session.flush()
                 return _snapshot(row)
-        except IntegrityError:
+        except IntegrityError as exc:
             existing = await self.lookup(tenant_id, idempotency_key)
             if existing is None:
                 raise
             if existing.action_hash != action_hash:
-                raise IdempotencyConflict("Idempotency key is already bound to different parameters.")
+                raise IdempotencyConflict("Idempotency key is already bound to different parameters.") from exc
             if existing.status == "completed":
                 return existing
-            raise ExecutionAlreadyStarted(f"Execution is already {existing.status}.")
+            raise ExecutionAlreadyStarted(f"Execution is already {existing.status}.") from exc
 
     @staticmethod
     def _resolve(row: ExecutionRow, action_hash: str) -> ExecutionSnapshot:
