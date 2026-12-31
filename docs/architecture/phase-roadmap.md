@@ -17,6 +17,7 @@ Branches are cumulative and must be created in this order. Each phase branch con
 | 9A | `phase-9a-persistence-backed-admin-control-plane` | Tenant-backed users, roles, permissions, scopes, tools, specialists, integrations, policies, model metadata, safe settings and audited admin API/UI explorer | Admin CRUD, tenant isolation, secret rejection, migrations and admin security tests pass |
 | 10 | `phase-10-llm-runtime-and-policy-wiring` | Local/hosted Model Gateway, provider-specific HTTP adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool/integration resolution | Provider protocol tests, tenant isolation, credential handling, immediate policy/tool revocation tests and full CI pass |
 | 11 | `phase-11-ninjaone-api-mcp-and-technician-oauth` | Fixed-origin NinjaOne read API set, M2M and per-session PKCE technician OAuth, encrypted token vault, protected Streamable HTTP MCP tools and disabled-by-default reviewed tool catalogue | Token isolation/PKCE/encryption tests, M2M cache tests, API allowlist and tenant policy tests, MCP registration, migration and full CI pass |
+| 12 | `phase-12-approved-automation-and-genui` | One high-risk, disabled-by-default NinjaOne Automation Library SCRIPT submission; exact device/script/run-as revalidation; per-technician delegated OAuth; exact-action four-eyes approval; accepted-vs-completed lifecycle; audit events; React technician/approver workspace | Negative tests prove ACTION/arbitrary POST/M2M/invalid runAs/out-of-scope/replayed approvals are denied; accepted is not completed; audit and frontend CI pass |
 
 ## Branch discipline
 
@@ -56,3 +57,14 @@ M2M and technician-delegated identity are distinct. M2M uses a tenant integratio
 The optional MCP server uses the MCP Python SDK v2 Streamable HTTP resource-server mode. Its token verifier reuses the harness OIDC validator. Each tool dispatch goes through the database-bound ToolGateway, which resolves the current tenant principal and policy at invocation time. MCP tool listing is not an authorization decision.
 
 Phase 11 does not add NinjaOne write operations or script execution. Read-only script library metadata and per-device scripting options are provided so Phase 12 can implement approved library execution separately.
+
+
+## Phase 12 implementation notes
+
+Phase 12 enables only one fixed NinjaOne state-changing operation: submitting an existing device-available Automation Library item of type `SCRIPT` to one device. The connector re-fetches scripting options immediately before submission, requires the exact script ID to remain available, and requires an exact run-as role or credential identifier returned for that same device. No script text, custom parameters, built-in `ACTION`, arbitrary endpoint or caller-selected HTTP method is accepted.
+
+Submission is technician-delegated only. The runtime checks current tenant identity, role grants, active policy, resource scope, tool and integration state; the exact action is then approved by a distinct IT Admin, Security Admin or Platform Owner. Approval hashes include browser-session identity and tool version. Request, decision, consumption and submission outcomes are appended to the existing tenant audit chain in the same transactions as their corresponding state changes.
+
+The NinjaOne script-run tool is high-risk, uses `automation:script:run`, requires the exact device scope, is `never_retry`, and remains disabled by default. It can only be enabled for an enabled delegated NinjaOne integration. The platform's independent readback-verifier requirement is unchanged for all other state-changing tools. This particular operation records `accepted` only because the vendor acknowledgement does not establish script completion or return output; uncertain network outcomes are marked unknown and require manual reconciliation.
+
+The React technician workspace exposes device/script/run-as selection, approval creation, status refresh and submission after approval. A separate role-gated approval queue allows designated approvers to decide requests. It is a task-specific React workflow, not the complete streamed AG-UI event runtime. MCP continues to register only the five read-only NinjaOne tools; script execution is not exposed through MCP.

@@ -416,6 +416,58 @@ def test_policy_activation_and_audit_are_transactional(app_client):
     assert verified.json()["valid"] is True
 
 
+def test_script_run_tool_requires_delegated_integration(app_client):
+    client, _ = app_client
+    integration = client.post(
+        "/api/v1/admin/integrations",
+        headers=headers(),
+        json={
+            "integration_id": "ninjaone",
+            "display_name": "NinjaOne M2M",
+            "vendor": "NinjaOne",
+            "product": "RMM",
+            "base_url": "https://eu.ninjarmm.com",
+            "auth_mode": "application",
+            "credential_ref": "vault://enterprise/ninjaone/client-secret",
+            "config_json": {"client_id": "client-id", "scopes": ["monitoring"]},
+            "enabled": True,
+        },
+    )
+    assert integration.status_code == 201
+    tools = client.get("/api/v1/admin/tools", headers=headers()).json()
+    run_tool = next(item for item in tools if item["tool_id"] == "ninjaone.automation.script.run")
+    assert run_tool["enabled"] is False
+    assert run_tool["risk"] == "high"
+
+    m2m_enable = client.patch(
+        "/api/v1/admin/tools/ninjaone.automation.script.run",
+        headers=headers(),
+        json={"enabled": True},
+    )
+    assert m2m_enable.status_code == 422
+
+    delegated = client.patch(
+        "/api/v1/admin/integrations/ninjaone",
+        headers=headers(),
+        json={
+            "auth_mode": "delegated",
+            "config_json": {
+                "client_id": "client-id",
+                "scopes": ["monitoring", "management"],
+                "redirect_uri": "https://harness.example.test/api/v1/integrations/ninjaone/oauth/callback",
+            },
+        },
+    )
+    assert delegated.status_code == 200
+    enabled = client.patch(
+        "/api/v1/admin/tools/ninjaone.automation.script.run",
+        headers=headers(),
+        json={"enabled": True},
+    )
+    assert enabled.status_code == 200
+    assert enabled.json()["enabled"] is True
+
+
 def test_tool_activation_requires_integration_and_verification_metadata(app_client):
     client, _ = app_client
     response = client.post(

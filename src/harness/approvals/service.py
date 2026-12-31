@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from harness.admin.service import _append_audit, _flush_pending_audit
 from harness.persistence.models import ApprovalRow
 from harness.security.models import PrincipalContext
 from harness.tools.contracts import ToolContract
@@ -70,7 +71,7 @@ def compute_action_hash(
     resource_ref = None
     if contract.resource_ref_field:
         candidate = payload.get(contract.resource_ref_field)
-        resource_ref = candidate if isinstance(candidate, str) else None
+        resource_ref = str(candidate) if isinstance(candidate, (str, int)) and not isinstance(candidate, bool) else None
     canonical = {
         "tenant_id": principal.tenant_id,
         "principal_id": principal.principal_id,
@@ -114,12 +115,22 @@ class SQLAlchemyApprovalRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
 
-    async def create(self, envelope: ApprovalEnvelope) -> ApprovalEnvelope:
+    async def create(
+        self, envelope: ApprovalEnvelope, *, actor: PrincipalContext
+    ) -> ApprovalEnvelope:
         values = envelope.model_dump()
         values["required_approver_roles"] = list(envelope.required_approver_roles)
         async with self._sessions() as session, session.begin():
             row = ApprovalRow(**values)
             session.add(row)
+            _append_audit(
+                session, actor,
+                event_type="automation.approval.created",
+                resource_type="approval",
+                resource_id=envelope.approval_id,
+                changed_fields=["status", "tool_id", "operation_id", "resource_ref", "action_hash"],
+            )
+            await _flush_pending_audit(session)
             await session.flush()
             result = _to_envelope(row)
         return result
@@ -137,6 +148,7 @@ class SQLAlchemyApprovalRepository:
         approval_id: str,
         tenant_id: str,
         approver_id: str,
+        actor: PrincipalContext,
         decision: Literal["approved", "rejected"],
         reason: str | None,
         now_epoch: int,
@@ -162,6 +174,14 @@ class SQLAlchemyApprovalRepository:
                 row.approver_id = approver_id
                 row.decision_at_epoch = now_epoch
                 row.decision_reason = reason
+            _append_audit(
+                session, actor,
+                event_type="automation.approval.expired" if expired else f"automation.approval.{decision}",
+                resource_type="approval",
+                resource_id=approval_id,
+                changed_fields=["status", "approver_id", "decision_reason"],
+            )
+            await _flush_pending_audit(session)
             await session.flush()
             result = _to_envelope(row)
         if expired:
@@ -175,6 +195,7 @@ class SQLAlchemyApprovalRepository:
         approval_id: str,
         tenant_id: str,
         requester_id: str,
+        actor: PrincipalContext,
         action_id: str,
         parameters_hash: str,
         policy_version: str,
@@ -204,6 +225,14 @@ class SQLAlchemyApprovalRepository:
                 raise ApprovalMismatch("Approval does not match the exact action and current policy.")
             else:
                 row.status = "consumed"
+            _append_audit(
+                session, actor,
+                event_type="automation.approval.expired" if expired else "automation.approval.consumed",
+                resource_type="approval",
+                resource_id=approval_id,
+                changed_fields=["status"],
+            )
+            await _flush_pending_audit(session)
             await session.flush()
             result = _to_envelope(row)
         if expired:
@@ -246,7 +275,7 @@ class ApprovalService:
         resource_ref = None
         if contract.resource_ref_field:
             candidate = payload.get(contract.resource_ref_field)
-            resource_ref = candidate if isinstance(candidate, str) else None
+            resource_ref = str(candidate) if isinstance(candidate, (str, int)) and not isinstance(candidate, bool) else None
         envelope = ApprovalEnvelope(
             approval_id=str(uuid4()),
             tenant_id=requester.tenant_id,
@@ -269,7 +298,7 @@ class ApprovalService:
             expires_at_epoch=now + self._ttl,
             status="pending",
         )
-        return await self._repository.create(envelope)
+        return await self._repository.create(envelope, actor=requester)
 
     async def decide(
         self,
@@ -294,6 +323,7 @@ class ApprovalService:
             approval_id=approval_id,
             tenant_id=approver.tenant_id,
             approver_id=approver.principal_id,
+            actor=approver,
             decision=decision,
             reason=reason,
             now_epoch=now,
@@ -322,6 +352,7 @@ class ApprovalService:
             approval_id=approval_id,
             tenant_id=requester.tenant_id,
             requester_id=requester.principal_id,
+            actor=requester,
             action_id=action_id,
             parameters_hash=action_hash,
             policy_version=policy_version,

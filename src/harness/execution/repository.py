@@ -8,7 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from harness.admin.service import _append_audit, _flush_pending_audit
 from harness.persistence.models import ExecutionRow
+from harness.security.models import PrincipalContext
 
 
 class IdempotencyConflict(RuntimeError):
@@ -88,7 +90,7 @@ class SQLAlchemyExecutionRepository:
                 raise
             if existing.action_hash != action_hash:
                 raise IdempotencyConflict("Idempotency key is already bound to different parameters.") from exc
-            if existing.status == "completed":
+            if existing.status in {"completed", "accepted"}:
                 return existing
             raise ExecutionAlreadyStarted(f"Execution is already {existing.status}.") from exc
 
@@ -96,27 +98,46 @@ class SQLAlchemyExecutionRepository:
     def _resolve(row: ExecutionRow, action_hash: str) -> ExecutionSnapshot:
         if row.action_hash != action_hash:
             raise IdempotencyConflict("Idempotency key is already bound to different parameters.")
-        if row.status == "completed":
+        if row.status in {"completed", "accepted"}:
             return _snapshot(row)
         raise ExecutionAlreadyStarted(f"Execution is already {row.status}.")
 
     async def complete(
         self, *, execution_id: str, result: dict, external_reference: str | None,
         now_epoch: int | None = None,
+        status: str = "completed",
+        audit_principal: PrincipalContext | None = None,
     ) -> None:
+        if status not in {"completed", "accepted"}:
+            raise ValueError("Execution completion status must be completed or accepted.")
         now = now_epoch if now_epoch is not None else int(time.time())
         async with self._sessions() as session, session.begin():
             row = await session.get(ExecutionRow, execution_id, with_for_update=True)
             if row is None or row.status != "running":
                 raise ExecutionAlreadyStarted("Execution is not in the running state.")
-            row.status = "completed"
+            row.status = status
             row.result_json = result
             row.external_reference = external_reference
             row.updated_at_epoch = now
+            if audit_principal is not None:
+                event_type = (
+                    "automation.script.submitted"
+                    if status == "accepted"
+                    else "execution.completed"
+                )
+                _append_audit(
+                    session, audit_principal,
+                    event_type=event_type,
+                    resource_type="execution",
+                    resource_id=execution_id,
+                    changed_fields=["status", "tool_id", "action_id"],
+                )
+                await _flush_pending_audit(session)
 
     async def mark_unknown(
         self, *, execution_id: str, reason: str, status: str = "unknown",
         now_epoch: int | None = None,
+        audit_principal: PrincipalContext | None = None,
     ) -> None:
         now = now_epoch if now_epoch is not None else int(time.time())
         async with self._sessions() as session, session.begin():
@@ -127,3 +148,12 @@ class SQLAlchemyExecutionRepository:
                 row.status = status
                 row.failure_reason = reason[:4000]
                 row.updated_at_epoch = now
+                if audit_principal is not None:
+                    _append_audit(
+                        session, audit_principal,
+                        event_type="automation.script.submission_unknown",
+                        resource_type="execution",
+                        resource_id=execution_id,
+                        changed_fields=["status", "failure_reason"],
+                    )
+                    await _flush_pending_audit(session)

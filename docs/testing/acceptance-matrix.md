@@ -81,7 +81,7 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 |---|---|---|
 | N1-001 | Admin registers NinjaOne with an unsupported origin | Rejected before integration is stored |
 | N1-002 | Admin registers NinjaOne without client ID or secret reference | Rejected |
-| N1-003 | NinjaOne integration is created | Five reviewed read tools are seeded disabled and audited |
+| N1-003 | NinjaOne integration is created | Five reviewed read tools plus one high-risk script-run tool are seeded disabled and audited |
 | N1-004 | Tool or integration is disabled after earlier successful access | Next ToolGateway call denied before network request |
 | N1-005 | M2M token is requested repeatedly for one tenant/integration/config | One client-credentials token request is made while token is valid |
 | N1-006 | M2M request is made for another tenant | No token-cache cross-tenant reuse |
@@ -95,7 +95,7 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | N1-014 | Technician credential is revoked | Harness-side encrypted credential is deleted and revocation is audited |
 | N1-015 | Delegated access token expires with refresh token | Refresh is performed and rotated credentials are encrypted before persistence |
 | N1-016 | Device ID is numeric and tool requires resource scope | Canonical string device ID is checked against exact resource grants |
-| N1-017 | NinjaOne connector receives POST, arbitrary path or non-approved origin | Rejected before HTTP request |
+| N1-017 | NinjaOne connector receives arbitrary POST/path or non-approved origin | Rejected before HTTP request; only the Phase 12 fixed device script-run path may POST after the approval/gateway checks |
 | N1-018 | NinjaOne rate-limits or returns 401/403 | Sanitized failure; no retry/write privilege is invented |
 | MCP-001 | MCP request has invalid harness OIDC bearer token | Rejected by the MCP resource-server verifier |
 | MCP-002 | MCP user has no active tenant directory mapping | Tool call denied before connector invocation |
@@ -104,5 +104,31 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | MCP-005 | MCP tool catalogue is listed | Only the five reviewed read-only NinjaOne operations are registered |
 | MCP-006 | MCP app is mounted in FastAPI | Host lifespan starts/stops the MCP session manager |
 | MCP-007 | Production MCP host is not allowlisted | App configuration fails or transport rejects the request |
-| MCP-008 | A caller attempts script execution or arbitrary HTTP through MCP | No such tool/operation is registered |
+| MCP-008 | A caller attempts script execution or arbitrary HTTP through MCP | No such tool/operation is registered; MCP remains read-only in Phase 12 |
 
+
+
+## Phase 12 approved automation acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| AUTO-001 | Script tool is seeded for a NinjaOne tenant | High-risk `automation:script:run` tool exists disabled by default with exact device scope and `never_retry` metadata |
+| AUTO-002 | Admin enables script tool while integration is M2M/application mode | Rejected; script submission requires enabled NinjaOne delegated mode |
+| AUTO-003 | Admin changes script-run operation, permission, risk, scope field, retry or verifier metadata | Rejected; the platform security contract is fixed |
+| AUTO-004 | Technician has no active tenant mapping, no `sid`, no delegated OAuth session or wrong principal type | Request/submission denied before vendor POST |
+| AUTO-005 | Technician has no `automation:script:run` grant or exact target device scope | Current runtime authorization denies before connector invocation |
+| AUTO-006 | Selected script is absent from target device's scripting options or is type `ACTION` | Denied; no POST occurs |
+| AUTO-007 | Selected run-as string/credential ID is not returned for the same device | Denied; no POST occurs |
+| AUTO-008 | Request includes script source, custom parameters or additional keys | JSON schema/API boundary rejects it |
+| AUTO-009 | Technician requests script run | Immutable approval is created and no NinjaOne POST occurs until independent approval |
+| AUTO-010 | Requester attempts to approve their own action | Approval service denies the decision |
+| AUTO-011 | Device, script, run-as, browser session, policy version or tool version changes after approval | Exact-action hash mismatch; no submission |
+| AUTO-012 | Approved submission is executed | Fixed POST only, using the current technician delegated OAuth token and final scripting-options recheck |
+| AUTO-013 | Vendor responds 204 to script-run request | Execution status is `accepted`; `completion_confirmed=false`; never reported completed |
+| AUTO-014 | POST times out or result is ambiguous | Execution status unknown; no automatic retry; manual vendor reconciliation required |
+| AUTO-015 | Same idempotency key/action is replayed after accepted response | Stored accepted result returned; vendor POST occurs once |
+| AUTO-016 | Different browser session reuses original approval/idempotency key | Action hash mismatch or approval denial; no new vendor POST |
+| AUTO-017 | Approval created, decided, consumed and submission accepted/unknown | Corresponding tenant audit events are appended in the same transactions |
+| AUTO-018 | Script run is attempted through MCP | Denied/unavailable; only five read-only MCP tools remain registered |
+| AUTO-019 | Tenant disables tool, integration or technician mapping after approval | Execution-time runtime resolution fails closed before POST |
+| AUTO-020 | React workspace loads for technician and approver | Technician workflow and role-gated approval queue operate against the real API; no arbitrary script field is rendered |

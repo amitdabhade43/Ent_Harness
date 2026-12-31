@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
+import AutomationWorkspace from "./AutomationWorkspace";
 
 type ModuleKey =
   | "overview" | "users" | "roles" | "permissions" | "tools"
-  | "specialists" | "integrations" | "policies" | "models" | "settings" | "audit";
+  | "specialists" | "integrations" | "policies" | "models" | "settings" | "audit" | "automation";
 
 type ModuleDefinition = {
   label: string;
@@ -160,6 +161,12 @@ const modules: Record<ModuleKey, ModuleDefinition> = {
     samplePath: "/api/v1/admin/audit/verify",
     description: "Inspect tenant audit records and verify the stored hash chain.",
   },
+  automation: {
+    label: "Automation workspace",
+    group: "Operations",
+    path: "/api/v1/automation/whoami",
+    description: "Technician workspace for delegated NinjaOne access, device-specific library scripts, approvals and guarded submission.",
+  },
 };
 
 const apiBase = (import.meta as ImportMeta & { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ?? "";
@@ -168,7 +175,12 @@ function App() {
   const [active, setActive] = useState<ModuleKey>("overview");
   const [tokenDraft, setTokenDraft] = useState("");
   const [accessToken, setAccessToken] = useState("");
-  const [identity, setIdentity] = useState<{ principal_id: string; tenant_id: string } | null>(null);
+  const [identity, setIdentity] = useState<{
+    principal_id: string;
+    tenant_id: string;
+    principal_type: string;
+    roles: string[];
+  } | null>(null);
   const [connectionError, setConnectionError] = useState("");
   const [loading, setLoading] = useState(false);
   const [requestPath, setRequestPath] = useState(modules.overview.path);
@@ -178,7 +190,15 @@ function App() {
   const [requestError, setRequestError] = useState("");
   const [lastStatus, setLastStatus] = useState<number | null>(null);
 
-  const groups = useMemo(() => [...new Set(Object.values(modules).map((item) => item.group))], []);
+  const isPlatformOwner = identity?.principal_type === "administrator" || identity?.roles.includes("platform-owner") === true;
+  const visibleModuleKeys = useMemo(
+    () => (Object.keys(modules) as ModuleKey[]).filter((key) => isPlatformOwner || key === "automation"),
+    [isPlatformOwner],
+  );
+  const groups = useMemo(
+    () => [...new Set(visibleModuleKeys.map((key) => modules[key].group))],
+    [visibleModuleKeys],
+  );
 
   const execute = useCallback(async (
     path: string,
@@ -231,24 +251,39 @@ function App() {
 
   const connect = async () => {
     setConnectionError("");
-    const verified = await execute(
-      "/api/v1/admin/whoami",
-      "GET",
-      undefined,
-      tokenDraft.trim(),
-    );
-    if (verified && typeof verified === "object" && "principal_id" in verified && "tenant_id" in verified) {
-      setAccessToken(tokenDraft.trim());
-      setIdentity({
-        principal_id: String((verified as { principal_id: unknown }).principal_id),
-        tenant_id: String((verified as { tenant_id: unknown }).tenant_id),
+    setLoading(true);
+    try {
+      const response = await fetch(`${apiBase}/api/v1/automation/whoami`, {
+        headers: { Authorization: `Bearer ${tokenDraft.trim()}` },
+        cache: "no-store",
       });
+      const verified = await response.json();
+      if (!response.ok || !verified || typeof verified !== "object" ||
+          !("principal_id" in verified) || !("tenant_id" in verified)) {
+        throw new Error("Authentication failed. Use a valid OIDC access token for this tenant.");
+      }
+      const roles = Array.isArray(verified.roles) ? verified.roles.map(String) : [];
+      const nextIdentity = {
+        principal_id: String(verified.principal_id),
+        tenant_id: String(verified.tenant_id),
+        principal_type: String(verified.principal_type ?? "technician"),
+        roles,
+      };
+      setAccessToken(tokenDraft.trim());
+      setIdentity(nextIdentity);
       setTokenDraft("");
-      setActive("overview");
-      setRequestPath(modules.overview.path);
-      await execute(modules.overview.path, "GET", undefined, tokenDraft.trim());
-    } else {
-      setConnectionError("Authentication failed or the caller is not a Platform Owner.");
+      const owner = nextIdentity.principal_type === "administrator" || roles.includes("platform-owner");
+      setActive(owner ? "overview" : "automation");
+      if (owner) {
+        setRequestPath(modules.overview.path);
+        await execute(modules.overview.path, "GET", undefined, tokenDraft.trim());
+      } else {
+        setRequestPath(modules.automation.path);
+      }
+    } catch (error) {
+      setConnectionError(error instanceof Error ? error.message : "Authentication failed.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -260,9 +295,7 @@ function App() {
     setRequestError("");
     setResult(null);
     setLastStatus(null);
-    if (accessToken && active !== "overview") {
-      void execute(selected.path, "GET");
-    } else if (accessToken && active === "overview") {
+    if (accessToken && active !== "automation") {
       void execute(selected.path, "GET");
     }
   }, [active, accessToken, execute]);
@@ -309,7 +342,7 @@ function App() {
       <div className="nav-caption">ADMINISTRATION</div>
       {groups.map(group => <div key={group}>
         <div className="group">{group}</div>
-        {(Object.keys(modules) as ModuleKey[]).filter(key => modules[key].group === group).map(key =>
+        {visibleModuleKeys.filter(key => modules[key].group === group).map(key =>
           <button key={key} className={active === key ? "nav active" : "nav"} onClick={() => setActive(key)}>
             {modules[key].label}
           </button>
@@ -337,7 +370,14 @@ function App() {
         </> : <div className="identity"><span className="success">● Connected</span> · {identity.principal_id} · Tenant {identity.tenant_id}</div>}
       </section>
 
-      {active === "overview" ? <>
+      {active === "automation" ? (
+        <AutomationWorkspace
+          apiBase={apiBase}
+          accessToken={accessToken}
+          principalRoles={identity?.roles ?? []}
+          principalType={identity?.principal_type ?? ""}
+        />
+      ) : active === "overview" ? <>
         <section className="welcome">
           <div className="eyebrow">TENANT CONTROL PLANE</div>
           <h2>Manage the rules and resources that govern IT automation.</h2>
@@ -382,7 +422,7 @@ function App() {
           {result !== null && <pre>{JSON.stringify(result, null, 2)}</pre>}
         </section>
       </>}
-      <footer>Enterprise IT Harness · Database-backed tenant administration · Browser OIDC redirect flow is not yet implemented</footer>
+      <footer>Enterprise IT Harness · Tenant-scoped administration and guarded automation · Browser OIDC login remains externally supplied</footer>
     </main>
   </div>;
 }

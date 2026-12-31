@@ -122,7 +122,23 @@ class DatabaseRuntimeConfigurationLoader:
             if integration.auth_mode != "none" and not integration.credential_ref:
                 raise RuntimeConfigurationError("The enabled integration has no credential reference.")
 
-            if row.risk != "read":
+            is_ninjaone_submission = row.tool_id == "ninjaone.automation.script.run"
+            if is_ninjaone_submission:
+                fixed = (
+                    row.integration_id == "ninjaone"
+                    and integration.vendor.lower() == "ninjaone"
+                    and row.operation_id == "automation.script.run"
+                    and row.risk == "high"
+                    and row.permission == "automation:script:run"
+                    and row.resource_scope_required is True
+                    and row.resource_ref_field == "device_id"
+                    and row.idempotency == "never_retry"
+                    and row.verification_tool_id is None
+                    and integration.auth_mode == "delegated"
+                )
+                if not fixed:
+                    raise RuntimeConfigurationError("NinjaOne script-run contract violates the fixed submission policy.")
+            elif row.risk != "read":
                 if not row.verification_tool_id:
                     raise RuntimeConfigurationError("A state-changing tool has no verification binding.")
                 verification_tool = await session.get(AdminToolRow, {

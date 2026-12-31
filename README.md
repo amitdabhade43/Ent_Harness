@@ -4,7 +4,7 @@ A vendor-neutral, policy-controlled enterprise IT operations platform. The harne
 
 The first implementation integration is NinjaOne. Microsoft Graph and ServiceNow adapter foundations are also present. The platform is designed to expand through shared connector and tool contracts rather than vendor-specific logic inside specialists.
 
-> **Current development branch:** phase-11-ninjaone-api-mcp-and-technician-oauth  
+> **Current development branch:** phase-12-approved-automation-and-genui  
 > **Default branch:** main (kept unchanged; phase branches have not been merged)  
 > **Maturity:** development foundation; not yet production-ready.
 
@@ -16,7 +16,7 @@ The first implementation integration is NinjaOne. Microsoft Graph and ServiceNow
 - LangGraph coordinates workflows. Deep Agents are optional, selectively used specialist runtimes—not an authorization boundary or a second enterprise state manager.
 - Every integration operation must pass through the shared ToolGateway and be checked again at execution time.
 - Sensitive writes require policy evaluation and, when configured, approval bound to the exact action, target and normalized parameters.
-- State-changing operations require independent external readback before being reported as completed.
+- State-changing operations require independent external readback before being reported as completed. A vendor script API that only acknowledges acceptance remains "accepted"; it is never reported as completed without independent status/output evidence.
 - Secrets are held in an external secret manager. The application stores credential references only.
 - Administrative mutations, policy changes, role grants, approvals and execution outcomes are auditable.
 
@@ -68,7 +68,7 @@ The first implementation integration is NinjaOne. Microsoft Graph and ServiceNow
 | Workflow continuation | LangGraph checkpointer |
 | Specialist working context | Specialist/Deep Agent context |
 | Connector credentials | External secret manager, via reference |
-| Execution outcome | Execution record plus verified external readback |
+| Execution outcome | Execution record plus verified external readback; acceptance-only submissions remain distinct from completion |
 | Audit evidence | Tenant-scoped append-only audit chain and independent archive; archive still to be connected |
 
 LangGraph checkpoints are not approval records or business audit evidence. Deep Agent working context is not an identity or permission store.
@@ -107,6 +107,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 9A | [phase-9a-persistence-backed-admin-control-plane](https://github.com/amitdabhade43/Ent_Harness/tree/phase-9a-persistence-backed-admin-control-plane) | Tenant-persisted admin CRUD, local RBAC, policy activation, audit-integrated mutations and API explorer |
 | 10 | [phase-10-llm-runtime-and-policy-wiring](https://github.com/amitdabhade43/Ent_Harness/tree/phase-10-llm-runtime-and-policy-wiring) | Local/hosted chat inference adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool configuration loading |
 | 11 | [phase-11-ninjaone-api-mcp-and-technician-oauth](https://github.com/amitdabhade43/Ent_Harness/tree/phase-11-ninjaone-api-mcp-and-technician-oauth) | Fixed-origin NinjaOne read API set, M2M and per-session PKCE technician OAuth, encrypted token storage, protected Streamable HTTP MCP tools and disabled-by-default reviewed tool catalogue |
+| 12 | [phase-12-approved-automation-and-genui](https://github.com/amitdabhade43/Ent_Harness/tree/phase-12-approved-automation-and-genui) | Disabled-by-default high-risk NinjaOne library-script submission, technician delegated OAuth, exact-action four-eyes approval, device-specific script/run-as revalidation, accepted-vs-completed outcome and React technician/approver workspace |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -185,12 +186,12 @@ See the security boundaries document, acceptance matrix and production checklist
 
 | Connector | Current state | Important limitation |
 |---|---|---|
-| NinjaOne | Fixed-origin read transport, five reviewed read operations, separate M2M and per-session delegated OAuth, encrypted token storage and protected MCP server | Live non-production tenant consent and end-to-end vendor acceptance remain required; writes and script execution are intentionally not exposed |
+| NinjaOne | Five reviewed read operations plus one fixed high-risk library-script submission, separate M2M and per-session delegated OAuth, exact-action approval, encrypted tokens and protected read-only MCP server | Script run remains disabled until explicitly enabled; live non-production vendor acceptance and script completion/output verification remain outstanding |
 | Microsoft Graph | Fixed-origin v1.0 read adapter for users, groups and Intune managed devices | Requires tenant-consented Graph permissions, applicable Intune licensing and real token-provider configuration |
 | ServiceNow | Fixed incident-table list/get/create/update adapter | Needs instance credentials, vendor ACL validation, tool registration, approvals and readback verification |
 | Additional systems | Connector contract available | Each system requires reviewed schemas, scopes, risk, audit and integration tests |
 
-Registering a NinjaOne integration with integration_id=ninjaone seeds five reviewed tool definitions as disabled. An administrator must explicitly enable the required tools after assigning permissions and scopes. The connector only exposes static, reviewed GET endpoints; persisted configuration does not let a model construct URLs, HTTP methods or vendor operations.
+Registering a NinjaOne integration with integration_id=ninjaone seeds six reviewed tool definitions as disabled: five read tools and one high-risk script-submission tool. An administrator must explicitly enable the required tools after assigning permissions and exact resource scopes. The connector exposes five static GET operations and one narrowly pinned POST for an approved Automation Library SCRIPT; it does not accept model-constructed URLs, HTTP methods, shell commands, script text or arbitrary parameters.
 
 ## 8. Technology
 
@@ -372,7 +373,66 @@ The MCP server currently advertises five read-only tools: ninjaone_list_devices,
 - The MCP server requires a valid harness OIDC bearer token; it is not a separate identity provider and does not grant NinjaOne permissions.
 - Real NinjaOne OAuth consent, external permission checks, vendor rate-limit behavior and live responses still require validation against a non-production NinjaOne tenant.
 - Production secret-manager adapters, multi-worker M2M cache invalidation and token-key rotation procedures remain deployment work.
-- Full supervisor-to-specialist routing, approved script execution, exact-action approvals, external readback and GenUI/AG-UI streaming are subsequent work.
+- Full supervisor-to-specialist routing and AG-UI event streaming remain subsequent work; Phase 12 adds a focused React automation workspace, not a general-purpose GenUI event runtime.
+
+
+
+## 8C. Phase 12 — Approved NinjaOne automation and technician workspace
+
+Phase 12 adds one tightly bounded state-changing operation: submission of an existing NinjaOne Automation Library item of type `SCRIPT` to one device. It does not introduce a generic scripting endpoint or arbitrary command execution.
+
+### Fixed script-submission contract
+
+| Field | Enforced value |
+|---|---|
+| Tool / operation | `ninjaone.automation.script.run` / `automation.script.run` |
+| NinjaOne endpoint | `POST /v2/device/{device_id}/script/run` |
+| Request body | `type=SCRIPT`, positive integer `id`, exact server-issued `runAs` |
+| Permission / risk | `automation:script:run` / high |
+| Resource scope | Exact `device_id` |
+| Retry policy | `never_retry`; uncertain outcomes require reconciliation |
+| Authentication | Current technician's delegated OAuth token, bound to OIDC `sid` |
+| Approval | Required independent approver from IT Admin, Security Admin or Platform Owner |
+
+The connector first retrieves the target device's current scripting options. It accepts only a matching `SCRIPT` entry (never a built-in `ACTION`) and an exact run-as role or credential identifier returned for that device. It then submits only the fixed three-field vendor request. No freeform code, PowerShell, shell, custom script parameters, command arguments, credential values or caller-supplied REST paths are accepted.
+
+The script-run tool is seeded disabled. It can only be enabled when the NinjaOne integration is enabled in delegated mode. The admin service and runtime configuration independently enforce its fixed operation, permission, risk, scope, retry and no-verifier metadata. All other state-changing tools continue to require a configured independent read-only verifier.
+
+### Approval and submission lifecycle
+
+1. Technician signs in to the harness and connects their own NinjaOne account using the per-browser-session PKCE OAuth flow.
+2. Technician selects one device. The workspace fetches that device's currently available Automation Library scripts and run-as options.
+3. Technician selects a `SCRIPT` entry and a returned run-as value. The API rechecks both against a fresh scripting-options response and creates an immutable approval record bound to tenant, technician, browser session, tool version, policy version, device, script and run-as.
+4. A separate IT Admin, Security Admin or Platform Owner approves or rejects the request. The requester cannot approve their own action.
+5. Before submission, the harness rechecks the active tenant identity, current roles, policy, tool state, integration state, exact approval and technician OAuth session. The connector then refreshes the target device's script/run-as allowlist before posting.
+6. The vendor's `204` response is stored as `accepted`, not `completed`. If the request outcome is uncertain, the execution is marked unknown and is not automatically retried.
+
+Approval creation, decision, consumption, accepted submission and unknown submission outcomes are appended to the existing tamper-evident tenant audit chain in the same database transaction as their state changes. Audit metadata excludes tokens, script source and raw execution parameters.
+
+### Technician and approver API
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/v1/automation/whoami` | Return current authenticated identity and local roles |
+| GET | `/api/v1/automation/ninjaone/connection` | Return this technician session's NinjaOne connection state |
+| GET | `/api/v1/automation/ninjaone/devices` | List devices via the runtime ToolGateway |
+| GET | `/api/v1/automation/ninjaone/devices/{device_id}/scripting-options` | Return SCRIPT entries and exact run-as options for one device |
+| POST | `/api/v1/automation/ninjaone/requests` | Create an exact-action approval request; does not submit a script |
+| GET | `/api/v1/automation/approvals/pending` | List tenant pending approvals for authorized approver roles |
+| POST | `/api/v1/automation/approvals/{approval_id}/decision` | Approve or reject an action |
+| GET | `/api/v1/automation/requests/{approval_id}` | Read the request's current approval status |
+| POST | `/api/v1/automation/ninjaone/execute` | Submit the exact approved action to NinjaOne |
+
+The React Automation Workspace provides the technician selection/request/status flow and role-gated approver queue. It is a focused workflow UI; it is not yet a general-purpose AG-UI event stream or autonomous supervisor chat.
+
+### Phase 12 limitations
+
+- NinjaOne's submission acknowledgement does not expose reliable completion state or script output in this flow. The harness therefore records only acceptance; it does not report script success or failure.
+- A network timeout or ambiguous response is marked unknown. Operators must reconcile with NinjaOne before any manual retry.
+- The script-run tool is not exposed through MCP. MCP remains limited to the five read-only tools.
+- No multi-device/bulk runs, custom script parameters, ACTION operations, arbitrary code, generated shell/PowerShell, delete operations or privileged run-as invention.
+- Live non-production tenant execution and vendor-side permission testing remain required before enabling in production.
+- Full supervisor-to-specialist dispatch and streamed AG-UI event integration remain future work.
 
 ## 9. Local development
 

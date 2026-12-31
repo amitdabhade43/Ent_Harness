@@ -31,6 +31,113 @@ class ExecutionCoordinator:
         self._executions = executions
         self._verifiers = verifiers
 
+    async def execute_submission(
+        self,
+        *,
+        principal: PrincipalContext,
+        policy: AuthorizationPolicy | None,
+        payload: dict[str, Any],
+        trace_id: str,
+        action_id: str,
+        idempotency_key: str,
+        approval_id: str,
+    ) -> dict[str, Any]:
+        """Execute only the pre-approved, technician-delegated NinjaOne script submission."""
+
+        if (
+            principal.principal_type != "technician"
+            or not principal.session_id
+            or set(payload) != {"device_id", "script_id", "run_as"}
+            or not idempotency_key
+            or not approval_id
+        ):
+            raise ToolAccessDenied("A technician session, exact script envelope, idempotency key and approval are required.")
+        if self._gateway.runtime_bound:
+            resolved, current_policy, contract, decision = await self._gateway.evaluate_runtime(
+                principal=principal,
+                tool_id="ninjaone.automation.script.run",
+                payload=payload,
+            )
+        else:
+            if policy is None:
+                raise ToolAccessDenied("A trusted authorization policy is required.")
+            contract, decision = self._gateway.evaluate(
+                principal=principal, policy=policy,
+                tool_id="ninjaone.automation.script.run", payload=payload,
+            )
+            resolved, current_policy = principal, policy
+        if (
+            contract.integration_id != "ninjaone"
+            or contract.operation_id != "automation.script.run"
+            or contract.risk != "high"
+            or contract.permission != "automation:script:run"
+            or not contract.resource_scope_required
+            or contract.resource_ref_field != "device_id"
+            or contract.idempotency != "never_retry"
+            or contract.verification_tool_id is not None
+        ):
+            raise ToolAccessDenied("The registered NinjaOne script-submission contract is not the approved fixed operation.")
+        if decision.effect == "DENY":
+            raise ToolAccessDenied(f"{decision.reason_code}: {decision.reason}")
+        action_hash = compute_action_hash(
+            principal=resolved, contract=contract, payload=payload,
+            action_id=action_id, policy_version=decision.policy_version,
+        )
+        existing = await self._executions.lookup(resolved.tenant_id, idempotency_key)
+        if existing:
+            if existing.action_hash != action_hash:
+                raise IdempotencyConflict("Idempotency key is already bound to a different action envelope.")
+            if existing.status == "accepted":
+                return existing.result or {}
+            raise ExecutionAlreadyStarted(
+                f"Previous submission is {existing.status}; do not retry it automatically."
+            )
+        await self._approvals.consume(
+            approval_id=approval_id,
+            requester=resolved,
+            contract=contract,
+            payload=payload,
+            action_id=action_id,
+            policy_version=decision.policy_version,
+        )
+        execution = await self._executions.start(
+            tenant_id=resolved.tenant_id,
+            idempotency_key=idempotency_key,
+            action_id=action_id,
+            action_hash=action_hash,
+            tool_id=contract.tool_id,
+        )
+        try:
+            outcome = await self._gateway.invoke(
+                principal=resolved, policy=current_policy,
+                tool_id=contract.tool_id, payload=payload,
+                trace_id=trace_id, action_id=action_id, approval_verified=True,
+            )
+            submission = outcome.get("result", {})
+            if not isinstance(submission, dict) or submission.get("accepted") is not True:
+                raise RuntimeError("NinjaOne did not acknowledge script submission.")
+            outcome["submission"] = {
+                "status": "accepted",
+                "completion_confirmed": False,
+                "message": "NinjaOne accepted the script request; execution completion and output are not available from this acknowledgement.",
+            }
+            await self._executions.complete(
+                execution_id=execution.execution_id,
+                result=outcome,
+                external_reference=None,
+                status="accepted",
+                audit_principal=resolved,
+            )
+            return outcome
+        except Exception as exc:
+            await self._executions.mark_unknown(
+                execution_id=execution.execution_id,
+                reason=f"{type(exc).__name__}: {exc}",
+                status="unknown",
+                audit_principal=resolved,
+            )
+            raise
+
     async def execute(
         self,
         *,

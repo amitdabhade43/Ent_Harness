@@ -1,4 +1,4 @@
-"""Reviewed NinjaOne read-operation adapter; no generic HTTP or script execution."""
+"""Fixed-operation NinjaOne connector with a guarded library-script submission."""
 
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -55,6 +55,62 @@ NINJAONE_READ_OPERATIONS: dict[str, NinjaOneOperationBinding] = {
         query_fields=(("language", "lang"),),
     ),
 }
+
+
+NINJAONE_OPERATION_BINDINGS: dict[str, NinjaOneOperationBinding] = {
+    **NINJAONE_READ_OPERATIONS,
+    "automation.script.run": NinjaOneOperationBinding(
+        method="POST",
+        path="/v2/device/{device_id}/script/run",
+        path_fields=("device_id",),
+    ),
+}
+
+
+def normalize_run_as_options(options: dict[str, Any]) -> list[dict[str, str]]:
+    """Return only exact server-issued role strings or credential identifiers."""
+
+    credentials = options.get("credentials")
+    if not isinstance(credentials, dict):
+        return []
+    result: list[dict[str, str]] = []
+    seen: set[str] = set()
+    roles = credentials.get("roles", [])
+    if isinstance(roles, list):
+        for role in roles:
+            if isinstance(role, str) and role.strip() and role not in seen:
+                result.append({"value": role, "label": role})
+                seen.add(role)
+    stored_credentials = credentials.get("credentials", [])
+    if isinstance(stored_credentials, list):
+        for item in stored_credentials:
+            if not isinstance(item, dict):
+                continue
+            value = item.get("uid") or item.get("id")
+            if isinstance(value, (str, int)) and not isinstance(value, bool):
+                normalized = str(value).strip()
+                if normalized and normalized not in seen:
+                    label = item.get("name")
+                    result.append({
+                        "value": normalized,
+                        "label": label.strip() if isinstance(label, str) and label.strip() else normalized,
+                    })
+                    seen.add(normalized)
+    return result
+
+
+def _validate_available_script(options: dict[str, Any], script_id: int) -> None:
+    scripts = options.get("scripts")
+    if not isinstance(scripts, list):
+        raise ValueError("NinjaOne did not return a valid device scripting-options list.")
+    for item in scripts:
+        if (
+            isinstance(item, dict)
+            and item.get("type") == "SCRIPT"
+            and item.get("id") == script_id
+        ):
+            return
+    raise ValueError("Selected script is not an available NinjaOne library script for this device.")
 
 
 NINJAONE_DEFAULT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
@@ -204,6 +260,41 @@ NINJAONE_DEFAULT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
         "timeout_seconds": 30,
         "enabled": False,
     },
+    {
+        "tool_id": "ninjaone.automation.script.run",
+        "version": "1.0.0",
+        "description": "Submit one approved NinjaOne Automation Library script to one device using current technician delegation.",
+        "integration_id": "ninjaone",
+        "operation_id": "automation.script.run",
+        "risk": "high",
+        "permission": "automation:script:run",
+        "input_schema": {
+            "type": "object",
+            "required": ["device_id", "script_id", "run_as"],
+            "properties": {
+                "device_id": {"type": "integer", "minimum": 1},
+                "script_id": {"type": "integer", "minimum": 1},
+                "run_as": {"type": "string", "minLength": 1, "maxLength": 256},
+            },
+            "additionalProperties": False,
+        },
+        "output_schema": {
+            "type": "object",
+            "required": ["accepted", "http_status", "device_id"],
+            "properties": {
+                "accepted": {"type": "boolean", "const": True},
+                "http_status": {"type": "integer", "minimum": 200, "maximum": 299},
+                "device_id": {"type": "integer", "minimum": 1},
+            },
+            "additionalProperties": True,
+        },
+        "resource_scope_required": True,
+        "resource_ref_field": "device_id",
+        "idempotency": "never_retry",
+        "verification_tool_id": None,
+        "timeout_seconds": 60,
+        "enabled": False,
+    },
 )
 
 
@@ -216,7 +307,7 @@ class NinjaOneConnector:
         operation_bindings: dict[str, NinjaOneOperationBinding] | None = None,
     ) -> None:
         self._transport = transport
-        self._bindings = dict(operation_bindings or NINJAONE_READ_OPERATIONS)
+        self._bindings = dict(operation_bindings or NINJAONE_OPERATION_BINDINGS)
 
     async def health_check(self) -> dict[str, Any]:
         return await self._transport.health_check()
@@ -230,8 +321,33 @@ class NinjaOneConnector:
         binding = self._bindings.get(operation_id)
         if binding is None:
             raise LookupError(f"NinjaOne operation is not registered: {operation_id}")
+        if operation_id == "automation.script.run":
+            if binding.method != "POST" or set(payload) != {"device_id", "script_id", "run_as"}:
+                raise ValueError("NinjaOne script runs accept only a device, a library script ID and a run-as option.")
+            device_id = payload["device_id"]
+            script_id = payload["script_id"]
+            run_as = payload["run_as"]
+            if isinstance(device_id, bool) or not isinstance(device_id, int) or device_id <= 0:
+                raise ValueError("NinjaOne device_id must be a positive integer.")
+            if isinstance(script_id, bool) or not isinstance(script_id, int) or script_id <= 0:
+                raise ValueError("NinjaOne script_id must be a positive integer.")
+            if not isinstance(run_as, str) or not run_as.strip() or len(run_as) > 256:
+                raise ValueError("NinjaOne run_as must be a non-empty server-issued option.")
+            options_path = f"/v2/device/{device_id}/scripting/options"
+            options = await self._transport.request("GET", options_path, {}, context)
+            _validate_available_script(options, script_id)
+            allowed_run_as = {item["value"] for item in normalize_run_as_options(options)}
+            if run_as not in allowed_run_as:
+                raise ValueError("Selected run-as value is not available for this device.")
+            path = binding.path.replace("{device_id}", quote(str(device_id), safe=""))
+            return await self._transport.request(
+                "POST",
+                path,
+                {"type": "SCRIPT", "id": script_id, "runAs": run_as},
+                context,
+            )
         if binding.method != "GET":
-            raise ValueError("Phase 11 only permits reviewed, read-only NinjaOne operations.")
+            raise ValueError("Only the reviewed NinjaOne script-run operation may use POST.")
         allowed_fields = set(binding.path_fields).union(name for name, _ in binding.query_fields)
         if set(payload) - allowed_fields:
             raise ValueError("NinjaOne operation contains unsupported input fields.")

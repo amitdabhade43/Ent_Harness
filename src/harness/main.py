@@ -11,6 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from harness.api.routes.admin import router as admin_router
+from harness.api.routes.automation import router as automation_router
 from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
 from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
 from harness.inference.gateway import DatabaseModelGateway
@@ -128,8 +129,25 @@ def create_app(
         if configured_sessions else None
     )
     application.state.ninjaone_oauth = None
+    application.state.ninjaone_token_provider = None
+    application.state.ninjaone_http_transport = None
+    application.state.ninjaone_tool_gateway = None
+    application.state.automation_approvals = None
+    application.state.automation_approval_repository = None
+    application.state.automation_execution_coordinator = None
     if configured_sessions is not None:
-        from harness.integrations.ninjaone.oauth import NinjaOneOAuthService, NinjaOneTokenVault
+        from harness.approvals.service import ApprovalService, SQLAlchemyApprovalRepository
+        from harness.execution.coordinator import ExecutionCoordinator
+        from harness.execution.repository import SQLAlchemyExecutionRepository
+        from harness.execution.verification import VerificationRegistry
+        from harness.integrations.base import ConnectorRegistry
+        from harness.integrations.ninjaone.adapter import NINJAONE_DEFAULT_TOOL_CATALOG, NinjaOneConnector
+        from harness.integrations.ninjaone.oauth import (
+            NinjaOneAccessTokenProvider, NinjaOneOAuthService, NinjaOneTokenVault,
+        )
+        from harness.integrations.ninjaone.transport import NinjaOneHTTPTransport
+        from harness.tools.contracts import ToolContract
+        from harness.tools.registry import ToolRegistry
 
         application.state.ninjaone_token_vault = NinjaOneTokenVault(
             config.ninjaone_token_encryption_key
@@ -138,6 +156,33 @@ def create_app(
             configured_sessions,
             credentials=active_credential_resolver,
             vault=application.state.ninjaone_token_vault,
+        )
+        application.state.ninjaone_token_provider = NinjaOneAccessTokenProvider(
+            configured_sessions,
+            credentials=active_credential_resolver,
+            vault=application.state.ninjaone_token_vault,
+        )
+        application.state.ninjaone_http_transport = NinjaOneHTTPTransport(
+            configured_sessions,
+            application.state.ninjaone_token_provider,
+        )
+        tool_registry = ToolRegistry()
+        for definition in NINJAONE_DEFAULT_TOOL_CATALOG:
+            tool_registry.register(ToolContract(**{**definition, "enabled": True}))
+        connector_registry = ConnectorRegistry()
+        connector_registry.register(NinjaOneConnector(application.state.ninjaone_http_transport))
+        application.state.ninjaone_tool_gateway = application.state.runtime_configuration.build_tool_gateway(
+            tool_registry, connector_registry
+        )
+        application.state.automation_approval_repository = SQLAlchemyApprovalRepository(configured_sessions)
+        application.state.automation_approvals = ApprovalService(
+            application.state.automation_approval_repository
+        )
+        application.state.automation_execution_coordinator = ExecutionCoordinator(
+            gateway=application.state.ninjaone_tool_gateway,
+            approvals=application.state.automation_approvals,
+            executions=SQLAlchemyExecutionRepository(configured_sessions),
+            verifiers=VerificationRegistry(),
         )
     application.state.ninjaone_mcp_server = None
     application.state.ninjaone_mcp_app = None
@@ -200,6 +245,7 @@ def create_app(
     application.include_router(admin_router, prefix=config.api_v1_prefix)
     application.include_router(assistant_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
+    application.include_router(automation_router, prefix=config.api_v1_prefix)
 
     if application.state.ninjaone_mcp_server is not None:
         @application.on_event("startup")
@@ -233,6 +279,12 @@ def create_app(
         @application.on_event("shutdown")
         async def close_ninjaone_oauth() -> None:
             await application.state.ninjaone_oauth.close()
+
+    if application.state.ninjaone_token_provider is not None:
+        @application.on_event("shutdown")
+        async def close_automation_connector_clients() -> None:
+            await application.state.ninjaone_http_transport.close()
+            await application.state.ninjaone_token_provider.close()
 
     if application.state.model_gateway is not None and model_gateway is None:
         @application.on_event("shutdown")

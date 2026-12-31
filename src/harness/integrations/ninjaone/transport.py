@@ -102,8 +102,10 @@ class NinjaOneHTTPTransport:
             raise NinjaOneHTTPError("NinjaOne rate limit reached; retry after the supplied Retry-After interval.")
         if response.status_code in {401, 403}:
             raise NinjaOneHTTPError(f"NinjaOne rejected the integration identity (HTTP {response.status_code}).")
+        if normalized_method == "POST" and not 200 <= response.status_code < 300:
+            raise NinjaOneHTTPError(f"NinjaOne rejected the script submission (HTTP {response.status_code}).")
         if response.is_error:
-            raise NinjaOneHTTPError(f"NinjaOne rejected the read request (HTTP {response.status_code}).")
+            raise NinjaOneHTTPError(f"NinjaOne rejected the API request (HTTP {response.status_code}).")
         if response.status_code == 204 or not response.content:
             return {"items": []}
         try:

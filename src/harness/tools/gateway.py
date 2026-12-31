@@ -63,6 +63,10 @@ class ToolGateway:
         self._authorization = authorization
         self._runtime_configuration = runtime_configuration
 
+    @property
+    def runtime_bound(self) -> bool:
+        return self._runtime_configuration is not None
+
     def evaluate(
         self,
         *,

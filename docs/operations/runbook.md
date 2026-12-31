@@ -105,3 +105,47 @@ M2M uses client credentials and caches the access token in process memory for th
 - MCP lists a tool but invocation is denied: enable the tool and integration, then inspect the technician's permission grant and exact device resource scope.
 - NinjaOne returns 403: the vendor-side API application/technician does not have the necessary NinjaOne permissions. Harness RBAC cannot elevate the external identity.
 - Script execution is not available: this branch deliberately exposes only script metadata and scripting options; approved execution belongs to Phase 12.
+
+
+## Phase 12 — Approved NinjaOne library automation
+
+### Prerequisites and activation
+
+1. Keep the existing Phase 11 migration at `0003_ninjaone_oauth`; Phase 12 adds no database schema migration.
+2. Configure the stable `NINJAONE_TOKEN_ENCRYPTION_KEY` and production secret-manager credential resolver. The technician's PKCE OAuth client must have the script-run API scope and vendor-side rights for the intended devices and scripts.
+3. Register the exact HTTPS callback `/api/v1/integrations/ninjaone/oauth/callback` in NinjaOne. Require an OIDC `sid` claim and create/activate the technician's exact tenant user mapping.
+4. Configure the `ninjaone` integration with `auth_mode=delegated`, correct supported tenant origin, `client_id`, `redirect_uri`, scopes and secret-manager reference. Enable the integration.
+5. Grant the intended technician role `automation:script:list` and `automation:script:run`, and assign exact device resource references to the role or user. Do not use a broad wildcard scope.
+6. In the admin tool catalogue, enable only the read tools required by the workspace and then `ninjaone.automation.script.run`. The script tool can only be enabled with an enabled delegated integration; do not enable it for M2M/application authentication.
+7. Assign the approval roles to the designated approvers. The fixed approver set is `it-admin`, `security-admin` and `platform-owner`. Confirm that the requester cannot approve their own action.
+8. Start the API and frontend. The Automation Workspace is displayed to non-Platform-Owner principals; Platform Owners retain administration and can also access the workspace. The browser still uses the existing externally supplied OIDC access token flow; a first-party browser PKCE login is not delivered in this phase.
+
+### Run a script safely
+
+1. The technician opens the Automation Workspace and connects NinjaOne for their current browser session.
+2. Select one device and load its scripting options. Only items of type `SCRIPT` are selectable; `ACTION` items are omitted.
+3. Select one script and one exact run-as value returned by that device. The UI does not accept script source or custom parameters.
+4. Submit an approval request. This creates a pending record only; no NinjaOne POST has occurred yet.
+5. A different authorized approver reviews the target device, library script ID/name and run-as choice, then approves or rejects.
+6. The technician refreshes the approval status. Only an approved request enables submission.
+7. On submit, the harness rechecks current identity, policy, tool/integration enablement, scope, exact approval and technician OAuth connection. The connector makes a final device scripting-options GET and only then posts the fixed request to `/v2/device/{device_id}/script/run`.
+8. Treat a successful vendor response as `accepted`, not as script completion. The current operation does not provide output or verified execution status. An unknown/timeout result must be reconciled with NinjaOne and must not be blindly retried.
+
+### Security and operations checks
+
+- Keep the run tool disabled until the role permissions, scopes, approver roles and technician delegated OAuth have been tested in a non-production tenant.
+- Verify that the run tool remains unavailable for `auth_mode=application`, any unsupported vendor/origin, altered operation ID, altered permission, non-high risk, missing device scope or retry-safe metadata.
+- Confirm tenant-specific resource scope is enforced immediately before invocation. Disabling a tool, integration or local user must block the next action.
+- Check the tenant audit chain after a test request. It should contain approval-created, approved/rejected, consumed and accepted/unknown submission events without tokens or script source.
+- Keep the idempotency key. A repeated call with the same approved envelope returns the recorded accepted result; a changed session or changed envelope does not reuse the approval.
+- Do not expose the script-run operation through MCP. MCP remains read-only in this phase.
+
+### Troubleshooting
+
+- 403 technician/session required: check the validated principal type and OIDC `sid`; do not substitute a client-supplied session ID.
+- 403 delegated OAuth required: set the NinjaOne integration to `delegated`; M2M credentials cannot be used for script submission.
+- 403 resource-scope/policy denial: grant `automation:script:run` and exact device scope to the technician's active local role/user mapping.
+- 409 approval pending/rejected/expired/consumed: refresh the request; do not reuse a rejected or expired approval. Create a new request for any changed script, device or run-as value.
+- 422 script/run-as no longer available: reload scripting options and create a new request; the final connector recheck intentionally prevents stale dropdown options from being submitted.
+- 502 or unknown submission outcome: do not retry automatically. Check NinjaOne's UI/audit for the device/script result and reconcile before manually initiating a new approved request.
+- Vendor returns 403: grant the required API scopes and script permissions to the technician's NinjaOne account; harness approval does not elevate vendor privileges.

@@ -308,8 +308,16 @@ async def test_ninjaone_integration_creation_seeds_disabled_reviewed_read_tool_c
         item["tool_id"] for item in NINJAONE_DEFAULT_TOOL_CATALOG
     }
     assert all(not row.enabled for row in tools)
-    assert all(row.risk == "read" for row in tools)
-    assert not any("script.run" in row.operation_id for row in tools)
+    script_tool = next(row for row in tools if row.tool_id == "ninjaone.automation.script.run")
+    read_tools = [row for row in tools if row.tool_id != script_tool.tool_id]
+    assert len(read_tools) == 5
+    assert all(row.risk == "read" for row in read_tools)
+    assert script_tool.operation_id == "automation.script.run"
+    assert script_tool.risk == "high"
+    assert script_tool.permission == "automation:script:run"
+    assert script_tool.verification_tool_id is None
+    assert script_tool.idempotency == "never_retry"
+    # MCP continues to expose only the five read-only tools in Phase 11.
 
     await dispose_session_factory(factory)
 
