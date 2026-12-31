@@ -27,7 +27,18 @@
 
 ## Verification
 
-Automated tests added for PKCE and one-use state, encrypted token persistence, per-session delegated isolation, M2M caching, fixed read operations, GET-only transport, tool catalogue seeding/audit, and MCP tool registration. Full CI results are recorded after the branch run completes.
+Automated tests cover PKCE and one-use state, encrypted token persistence, per-session delegated isolation, M2M caching, fixed read operations, GET-only transport, tool catalogue seeding/audit, and MCP tool registration.
+
+Verified on December 31, 2026, at commit 5904ba6a560c63c13cf8568ad0606d1d201bff0e:
+
+- 65 backend tests passed.
+- 74% total backend coverage reported.
+- Ruff lint passed.
+- Alembic migration validation passed through 0003_ninjaone_oauth.
+- pip-audit passed with no known vulnerabilities.
+- React/TypeScript production build passed.
+
+[View the successful GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52952892666).
 
 ## Deliberate limitations
 
