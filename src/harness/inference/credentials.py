@@ -34,6 +34,16 @@ class EnvironmentCredentialResolver:
             raise CredentialResolutionError("Environment credential reference is invalid.")
         value = os.getenv(parsed.netloc)
         if not value:
+            # pydantic-settings reads declared fields from .env but intentionally ignores
+            # unknown credential names. Resolve env:// references from the development
+            # .env file as well, without loading its values into application settings.
+            try:
+                from dotenv import dotenv_values
+
+                value = dotenv_values(".env").get(parsed.netloc)
+            except ImportError:
+                value = None
+        if not value:
             raise CredentialResolutionError("Referenced environment credential is not configured.")
         if any(character in value for character in "\r\n"):
             raise CredentialResolutionError("Resolved credential has an invalid format.")

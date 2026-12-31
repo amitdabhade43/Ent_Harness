@@ -151,6 +151,60 @@ def _validate_credential_ref(value: str | None) -> None:
         )
 
 
+
+
+def _validate_ninjaone_integration(
+    *,
+    integration_id: str,
+    vendor: str,
+    base_url: str,
+    auth_mode: str,
+    credential_ref: str | None,
+    config_json: dict[str, Any],
+) -> None:
+    if vendor.strip().lower() != "ninjaone":
+        return
+    if integration_id != "ninjaone":
+        raise AdminValidationError("The NinjaOne connector integration_id must be 'ninjaone'.")
+    parsed = urlparse(base_url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in {"app.ninjarmm.com", "eu.ninjarmm.com", "oc.ninjarmm.com"}
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise AdminValidationError("NinjaOne base_url must be a supported HTTPS tenant origin.")
+    if auth_mode not in {"application", "delegated"}:
+        raise AdminValidationError("NinjaOne authentication mode must be application or delegated.")
+    if not credential_ref:
+        raise AdminValidationError("NinjaOne requires a secret-manager reference for its OAuth client secret.")
+    client_id = config_json.get("client_id")
+    if not isinstance(client_id, str) or not client_id.strip():
+        raise AdminValidationError("NinjaOne config_json.client_id is required.")
+    scopes = config_json.get("scopes", ["monitoring"])
+    if isinstance(scopes, str):
+        scopes = scopes.split()
+    if not isinstance(scopes, list) or not scopes or any(not isinstance(item, str) or not item.strip() for item in scopes):
+        raise AdminValidationError("NinjaOne scopes must be a non-empty string list.")
+    if len(scopes) > 16 or any(len(item) > 96 for item in scopes):
+        raise AdminValidationError("NinjaOne scope list exceeds the allowed bounds.")
+    if auth_mode == "delegated":
+        redirect_uri = config_json.get("redirect_uri")
+        if not isinstance(redirect_uri, str) or not redirect_uri.strip():
+            raise AdminValidationError("Delegated NinjaOne authentication requires config_json.redirect_uri.")
+        redirect = urlparse(redirect_uri)
+        localhost = redirect.hostname in {"localhost", "127.0.0.1", "::1"} and redirect.port is not None
+        if (
+            not ((redirect.scheme == "https" and redirect.netloc) or (redirect.scheme == "http" and localhost))
+            or redirect.username
+            or redirect.password
+            or redirect.fragment
+        ):
+            raise AdminValidationError("NinjaOne redirect_uri must be HTTPS or an explicit local development URI.")
+
+
 def _validate_https_url(value: str, *, allow_local_http: bool = False) -> None:
     parsed = urlparse(value)
     if parsed.scheme == "https" and parsed.netloc and not parsed.username and not parsed.password:
@@ -812,6 +866,14 @@ class AdminControlPlane:
         _reject_secret_values(data["config_json"])
         if data["enabled"] and data["auth_mode"] != "none" and not data["credential_ref"]:
             raise AdminValidationError("Enabled authenticated integrations require a credential reference.")
+        _validate_ninjaone_integration(
+            integration_id=data["integration_id"],
+            vendor=data["vendor"],
+            base_url=data["base_url"],
+            auth_mode=data["auth_mode"],
+            credential_ref=data["credential_ref"],
+            config_json=data["config_json"],
+        )
         async with self._sessions() as session, session.begin():
             if await session.get(AdminIntegrationRow, {
                 "tenant_id": self.tenant_id, "integration_id": data["integration_id"]
@@ -826,6 +888,31 @@ class AdminControlPlane:
                 updated_at_epoch=now,
             )
             session.add(row)
+            if row.vendor.strip().lower() == "ninjaone":
+                from harness.integrations.ninjaone.adapter import NINJAONE_DEFAULT_TOOL_CATALOG
+
+                for tool_definition in NINJAONE_DEFAULT_TOOL_CATALOG:
+                    tool_key = {
+                        "tenant_id": self.tenant_id,
+                        "tool_id": tool_definition["tool_id"],
+                    }
+                    if await session.get(AdminToolRow, tool_key) is None:
+                        seeded_tool = AdminToolRow(
+                            tenant_id=self.tenant_id,
+                            **tool_definition,
+                            created_by=self.actor_id,
+                            created_at_epoch=now,
+                            updated_at_epoch=now,
+                        )
+                        session.add(seeded_tool)
+                        _append_audit(
+                            session,
+                            self._principal,
+                            event_type="admin.tool.created",
+                            resource_type="tool",
+                            resource_id=seeded_tool.tool_id,
+                            changed_fields=sorted(tool_definition),
+                        )
             _append_audit(
                 session, self._principal, event_type="admin.integration.created",
                 resource_type="integration", resource_id=row.integration_id,
@@ -855,6 +942,14 @@ class AdminControlPlane:
                 credential_ref = changed.get("credential_ref", row.credential_ref)
                 if not credential_ref:
                     raise AdminValidationError("Enabled authenticated integrations require a credential reference.")
+            _validate_ninjaone_integration(
+                integration_id=integration_id,
+                vendor=row.vendor,
+                base_url=changed.get("base_url", row.base_url),
+                auth_mode=auth_mode,
+                credential_ref=changed.get("credential_ref", row.credential_ref),
+                config_json=changed.get("config_json", row.config_json),
+            )
             for key, value in changed.items():
                 setattr(row, key, value)
             row.updated_at_epoch = _now()

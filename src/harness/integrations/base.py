@@ -15,6 +15,7 @@ class ConnectorExecutionContext(BaseModel):
     principal: PrincipalContext
     trace_id: str
     action_id: str
+    integration_id: str | None = None
 
 
 class Connector(Protocol):

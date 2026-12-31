@@ -299,3 +299,43 @@ class AdminSettingRow(Base):
     value_json: Mapped[object] = mapped_column(JSON, nullable=False)
     updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
     updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+
+class NinjaOneOAuthStateRow(Base):
+    """One-time OAuth state bound to tenant, technician and browser session."""
+
+    __tablename__ = "ninjaone_oauth_states"
+    __table_args__ = (
+        Index("ix_ninjaone_oauth_states_expires", "expires_at_epoch"),
+    )
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    principal_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    session_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    integration_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(String(1024), nullable=False)
+    code_verifier_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    consumed_at_epoch: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class NinjaOneOAuthCredentialRow(Base):
+    """Encrypted per-browser-session NinjaOne delegated credential."""
+
+    __tablename__ = "ninjaone_oauth_credentials"
+    __table_args__ = (
+        Index("ix_ninjaone_oauth_credentials_expiry", "tenant_id", "expires_at_epoch"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(256), primary_key=True)
+    integration_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    access_token_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)

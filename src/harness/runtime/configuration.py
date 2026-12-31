@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from harness.admin.service import AdminControlPlane, AdminNotFound, AdminValidationError
 from harness.persistence.models import (
+    AdminRoleRow,
+    AdminUserRoleRow,
+    AdminUserRow,
     AdminIntegrationRow,
     AdminModelProviderRow,
     AdminSettingRow,
@@ -58,6 +61,33 @@ class DatabaseRuntimeConfigurationLoader:
     def _require_principal(principal: PrincipalContext) -> None:
         if not principal.authenticated or not principal.tenant_id or not principal.principal_id:
             raise RuntimeConfigurationError("An authenticated tenant principal is required.")
+
+    async def resolve_principal(self, principal: PrincipalContext) -> PrincipalContext:
+        """Verify the local tenant mapping and merge currently enabled local roles."""
+
+        self._require_principal(principal)
+        async with self._sessions() as session:
+            user = await session.get(AdminUserRow, {
+                "tenant_id": principal.tenant_id,
+                "principal_id": principal.principal_id,
+            })
+            if user is None or user.status != "active":
+                raise RuntimeConfigurationError(
+                    "The authenticated principal has no active tenant user mapping."
+                )
+            assignments = (await session.scalars(select(AdminUserRoleRow).where(
+                AdminUserRoleRow.tenant_id == principal.tenant_id,
+                AdminUserRoleRow.principal_id == principal.principal_id,
+            ))).all()
+            role_ids = [item.role_id for item in assignments]
+            roles = (await session.scalars(select(AdminRoleRow).where(
+                AdminRoleRow.tenant_id == principal.tenant_id,
+                AdminRoleRow.role_id.in_(role_ids) if role_ids else False,
+                AdminRoleRow.enabled.is_(True),
+            ))).all() if role_ids else []
+        merged_roles = set(principal.roles)
+        merged_roles.update(item.role_id for item in roles)
+        return principal.model_copy(update={"roles": tuple(sorted(merged_roles))})
 
     async def resolve_authorization_policy(self, principal: PrincipalContext) -> AuthorizationPolicy:
         self._require_principal(principal)

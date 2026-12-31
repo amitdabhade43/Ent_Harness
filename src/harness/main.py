@@ -1,6 +1,7 @@
 """FastAPI application factory with database-backed administration support."""
 
 from functools import lru_cache
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -10,6 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from harness.api.routes.admin import router as admin_router
+from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
 from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
 from harness.inference.gateway import DatabaseModelGateway
 from harness.inference.routes import router as assistant_router
@@ -33,6 +35,11 @@ class Settings(BaseSettings):
     oidc_jwks_uri: str | None = None
     oidc_tenant_claim: str = "tid"
     oidc_roles_claim: str = "roles"
+    ninjaone_token_encryption_key: str | None = None
+    mcp_enabled: bool = False
+    mcp_resource_url: str | None = None
+    mcp_allowed_hosts: str = ""
+    mcp_allowed_origins: str = ""
 
     @property
     def is_production(self) -> bool:
@@ -41,6 +48,14 @@ class Settings(BaseSettings):
     @property
     def parsed_cors_origins(self) -> list[str]:
         return [value.strip() for value in self.cors_origins.split(",") if value.strip()]
+
+    @property
+    def parsed_mcp_allowed_hosts(self) -> list[str]:
+        return [value.strip() for value in self.mcp_allowed_hosts.split(",") if value.strip()]
+
+    @property
+    def parsed_mcp_allowed_origins(self) -> list[str]:
+        return [value.strip() for value in self.mcp_allowed_origins.split(",") if value.strip()]
 
 
 @lru_cache
@@ -104,23 +119,56 @@ def create_app(
         application.state.runtime_configuration.build_tool_gateway
         if application.state.runtime_configuration is not None else None
     )
+    active_credential_resolver = credential_resolver or EnvironmentCredentialResolver()
     application.state.model_gateway = model_gateway or (
         DatabaseModelGateway(
             configured_sessions,
-            credentials=credential_resolver or EnvironmentCredentialResolver(),
+            credentials=active_credential_resolver,
         )
         if configured_sessions else None
     )
+    application.state.ninjaone_oauth = None
+    if configured_sessions is not None:
+        from harness.integrations.ninjaone.oauth import NinjaOneOAuthService, NinjaOneTokenVault
 
-    if owns_session_factory:
-        @application.on_event("shutdown")
-        async def close_database() -> None:
-            await dispose_session_factory(configured_sessions)
+        application.state.ninjaone_token_vault = NinjaOneTokenVault(
+            config.ninjaone_token_encryption_key
+        )
+        application.state.ninjaone_oauth = NinjaOneOAuthService(
+            configured_sessions,
+            credentials=active_credential_resolver,
+            vault=application.state.ninjaone_token_vault,
+        )
+    application.state.ninjaone_mcp_server = None
+    application.state.ninjaone_mcp_app = None
+    application.state.ninjaone_mcp_close = None
+    if config.mcp_enabled:
+        if configured_sessions is None or application.state.runtime_configuration is None:
+            raise ValueError("MCP_ENABLED requires a configured database.")
+        if not config.mcp_resource_url:
+            raise ValueError("MCP_ENABLED requires MCP_RESOURCE_URL.")
+        resource_host = urlsplit(config.mcp_resource_url).hostname
+        local_hosts = {"localhost", "127.0.0.1", "::1"}
+        if not config.parsed_mcp_allowed_hosts and resource_host not in local_hosts:
+            raise ValueError("Non-local MCP_RESOURCE_URL requires an explicit MCP_ALLOWED_HOSTS allowlist.")
+        if config.is_production and not config.parsed_mcp_allowed_hosts:
+            raise ValueError("Production MCP requires MCP_ALLOWED_HOSTS.")
+        from harness.integrations.ninjaone.mcp_server import build_ninjaone_mcp_server
 
-    if application.state.model_gateway is not None and model_gateway is None:
-        @application.on_event("shutdown")
-        async def close_model_gateway() -> None:
-            await application.state.model_gateway.close()
+        (
+            application.state.ninjaone_mcp_server,
+            application.state.ninjaone_mcp_app,
+            application.state.ninjaone_mcp_close,
+        ) = build_ninjaone_mcp_server(
+            sessions=configured_sessions,
+            runtime_configuration=application.state.runtime_configuration,
+            oidc_authenticator=application.state.oidc_authenticator,
+            credential_resolver=active_credential_resolver,
+            token_encryption_key=config.ninjaone_token_encryption_key,
+            resource_server_url=config.mcp_resource_url,
+            allowed_hosts=config.parsed_mcp_allowed_hosts or None,
+            allowed_origins=config.parsed_mcp_allowed_origins or None,
+        )
 
     application.add_middleware(SecurityHeadersMiddleware)
     if config.parsed_cors_origins:
@@ -129,7 +177,11 @@ def create_app(
             allow_origins=config.parsed_cors_origins,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+            allow_headers=[
+                "Authorization", "Content-Type", "X-Request-ID", "Last-Event-ID",
+                "Mcp-Method", "Mcp-Name", "Mcp-Protocol-Version", "Mcp-Session-Id",
+            ],
+            expose_headers=["Mcp-Session-Id"],
         )
 
     @application.get("/health/live", tags=["health"])
@@ -147,6 +199,21 @@ def create_app(
     application.include_router(_versioned_health_router(config.api_v1_prefix))
     application.include_router(admin_router, prefix=config.api_v1_prefix)
     application.include_router(assistant_router, prefix=config.api_v1_prefix)
+    application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
+
+    if application.state.ninjaone_mcp_server is not None:
+        @application.on_event("startup")
+        async def start_ninjaone_mcp() -> None:
+            manager_context = application.state.ninjaone_mcp_server.session_manager.run()
+            await manager_context.__aenter__()
+            application.state.ninjaone_mcp_session_context = manager_context
+
+        @application.on_event("shutdown")
+        async def stop_ninjaone_mcp() -> None:
+            manager_context = getattr(application.state, "ninjaone_mcp_session_context", None)
+            if manager_context is not None:
+                await manager_context.__aexit__(None, None, None)
+            await application.state.ninjaone_mcp_close()
 
     @application.get("/", include_in_schema=False)
     async def root() -> dict[str, str]:
@@ -156,6 +223,27 @@ def create_app(
             "status": "available",
             "docs": "disabled" if config.is_production else "/docs",
         }
+
+    if application.state.ninjaone_mcp_app is not None:
+        # Mounted last so the MCP catch-all does not shadow FastAPI administration routes.
+        application.mount("/", application.state.ninjaone_mcp_app, name="ninjaone-mcp")
+
+
+    if application.state.ninjaone_oauth is not None:
+        @application.on_event("shutdown")
+        async def close_ninjaone_oauth() -> None:
+            await application.state.ninjaone_oauth.close()
+
+    if application.state.model_gateway is not None and model_gateway is None:
+        @application.on_event("shutdown")
+        async def close_model_gateway() -> None:
+            await application.state.model_gateway.close()
+
+    # Dispose the database after all connector, OAuth and MCP services have stopped.
+    if owns_session_factory:
+        @application.on_event("shutdown")
+        async def close_database() -> None:
+            await dispose_session_factory(configured_sessions)
 
     return application
 

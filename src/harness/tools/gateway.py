@@ -38,6 +38,8 @@ class ToolOutputInvalid(ToolInvocationError):
 
 
 class RuntimeConfigurationSource(Protocol):
+    async def resolve_principal(self, principal: PrincipalContext) -> PrincipalContext: ...
+
     async def resolve_authorization_policy(self, principal: PrincipalContext) -> AuthorizationPolicy: ...
 
     async def resolve_tool_contract(
@@ -95,7 +97,12 @@ class ToolGateway:
         resource_ref = None
         if contract.resource_ref_field:
             value = payload.get(contract.resource_ref_field)
-            resource_ref = value if isinstance(value, str) else None
+            if isinstance(value, str):
+                resource_ref = value or None
+            elif isinstance(value, int) and not isinstance(value, bool):
+                resource_ref = str(value)
+            else:
+                resource_ref = None
         decision = self._authorization.authorize(
             principal,
             ToolAuthorizationRequest(
@@ -128,8 +135,9 @@ class ToolGateway:
             try:
                 # Fresh tenant-scoped reads on every invocation make revocations,
                 # policy activation and tool/integration disablement effective immediately.
-                contract = await self._runtime_configuration.resolve_tool_contract(principal, tool_id)
-                current_policy = await self._runtime_configuration.resolve_authorization_policy(principal)
+                current_principal = await self._runtime_configuration.resolve_principal(principal)
+                contract = await self._runtime_configuration.resolve_tool_contract(current_principal, tool_id)
+                current_policy = await self._runtime_configuration.resolve_authorization_policy(current_principal)
             except Exception as exc:
                 raise ToolAccessDenied(
                     "Current tenant runtime configuration could not be verified; execution was stopped."
@@ -137,12 +145,13 @@ class ToolGateway:
         else:
             contract = self._tools.get(tool_id)
             current_policy = policy
+            current_principal = principal
             if current_policy is None:
                 raise ToolAccessDenied("A trusted authorization policy is required.")
 
         contract, decision = self._evaluate_contract(
             contract=contract,
-            principal=principal,
+            principal=current_principal,
             policy=current_policy,
             payload=payload,
         )
@@ -153,9 +162,10 @@ class ToolGateway:
 
         connector = self._connectors.get(contract.integration_id)
         context = ConnectorExecutionContext(
-            principal=principal,
+            principal=current_principal,
             trace_id=trace_id,
             action_id=action_id,
+            integration_id=contract.integration_id,
         )
         result = await connector.invoke(contract.operation_id, payload, context)
         try:

@@ -16,6 +16,7 @@ Branches are cumulative and must be created in this order. Each phase branch con
 | 9 | `phase-9-operational-readiness-and-bounded-autonomy` | CI/security scanning, deployment/runbooks, backup/restore, load/recovery tests, scheduled/event workflows | Operational readiness review and full acceptance suite pass |
 | 9A | `phase-9a-persistence-backed-admin-control-plane` | Tenant-backed users, roles, permissions, scopes, tools, specialists, integrations, policies, model metadata, safe settings and audited admin API/UI explorer | Admin CRUD, tenant isolation, secret rejection, migrations and admin security tests pass |
 | 10 | `phase-10-llm-runtime-and-policy-wiring` | Local/hosted Model Gateway, provider-specific HTTP adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool/integration resolution | Provider protocol tests, tenant isolation, credential handling, immediate policy/tool revocation tests and full CI pass |
+| 11 | `phase-11-ninjaone-api-mcp-and-technician-oauth` | Fixed-origin NinjaOne read API set, M2M and per-session PKCE technician OAuth, encrypted token vault, protected Streamable HTTP MCP tools and disabled-by-default reviewed tool catalogue | Token isolation/PKCE/encryption tests, M2M cache tests, API allowlist and tenant policy tests, MCP registration, migration and full CI pass |
 
 ## Branch discipline
 
@@ -44,3 +45,14 @@ The assistant interpretation route validates model JSON and returns a proposed s
 The database runtime loader reads current tenant policy, user/role grants, resource scopes, tool enabled state and linked integration enabled state without caching. Runtime workers must construct ToolGateway instances through the app's build_tool_gateway factory. Connectors remain reviewed process registrations; dynamically loading arbitrary operations or base URLs from the database is intentionally unsupported.
 
 Phase 10 does not deliver provider failover, specialist-specific model routing, a complete agent conversation runtime, GenUI streaming, MCP transport or a live NinjaOne connector. Those remain later work.
+
+
+## Phase 11 implementation notes
+
+The NinjaOne connector is bound to a small reviewed GET-only API set. Integration registration seeds matching tool definitions disabled; the Platform Owner must separately enable the integration and each tool after assigning permissions and device scopes.
+
+M2M and technician-delegated identity are distinct. M2M uses a tenant integration client credential reference and an in-process token cache. Technician OAuth uses authorization code with PKCE S256 and requires an OIDC session ID (sid); delegated tokens are encrypted at rest and keyed by tenant, OIDC subject, browser session and integration. The OAuth callback is one-use and rechecks active tenant user mapping.
+
+The optional MCP server uses the MCP Python SDK v2 Streamable HTTP resource-server mode. Its token verifier reuses the harness OIDC validator. Each tool dispatch goes through the database-bound ToolGateway, which resolves the current tenant principal and policy at invocation time. MCP tool listing is not an authorization decision.
+
+Phase 11 does not add NinjaOne write operations or script execution. Read-only script library metadata and per-device scripting options are provided so Phase 12 can implement approved library execution separately.

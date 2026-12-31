@@ -70,3 +70,38 @@ The model gateway reloads provider metadata and the runtime loader reloads tool/
 - 502 provider rejected the request: verify model name, endpoint protocol, hosted credential, Azure api_version, and service availability without logging secrets.
 - 403 active tenant user mapping required: create and activate the exact OIDC subject mapping.
 - Tool invocation denied by runtime configuration: verify tool, integration and (for state-changing tools) read-only verification tool are enabled in the same tenant, then verify the current user's permission and resource scope.
+
+
+## Phase 11 — NinjaOne connector, technician OAuth and MCP
+
+### NinjaOne integration setup
+
+1. Apply migration 0003_ninjaone_oauth with alembic upgrade head.
+2. Generate a Fernet key and set NINJAONE_TOKEN_ENCRYPTION_KEY in the secret store or local .env. Keep it stable and backed up.
+3. Set NINJAONE_CLIENT_SECRET in the process environment or local .env for the development env:// resolver. Production must inject a secret-manager-backed CredentialResolver.
+4. Create the NinjaOne integration using integration_id=ninjaone, vendor NinjaOne, the correct tenant base URL (https://eu.ninjarmm.com, https://app.ninjarmm.com or https://oc.ninjarmm.com), auth_mode=application or delegated, credential_ref=env://NINJAONE_CLIENT_SECRET, and config_json.client_id plus documented scopes.
+5. For delegated, register the exact callback URI under /api/v1/integrations/ninjaone/oauth/callback. Production must use HTTPS. The IdP token must contain sid, and the tenant user mapping must be active.
+6. The integration creation seeds five NinjaOne tool records disabled. Enable only the read operations needed and grant their permissions. Assign exact device IDs as resource scopes for device detail and scripting-options tools.
+7. Test one read operation via the application or MCP and confirm the connector uses the intended identity. A green harness authorization decision does not override NinjaOne's API permission checks.
+
+M2M uses client credentials and caches the access token in process memory for the tenant/integration/config. Technician delegated OAuth uses authorization code + PKCE S256 and stores encrypted access/refresh token ciphertext per tenant/principal/OIDC sid/integration. A different technician or browser session cannot reuse the credential. The callback consumes state before exchanging the code; if the exchange fails, start a new sign-in rather than replaying the state.
+
+### Enable MCP
+
+1. Install python -m pip install -e ".[dev,workflow,mcp]".
+2. Set MCP_ENABLED=true, MCP_RESOURCE_URL and explicit MCP_ALLOWED_HOSTS. For a local-only setup use http://localhost:8000/mcp and localhost:8000. Configure MCP_ALLOWED_ORIGINS only for approved browser client origins.
+3. Restart the API and verify the Streamable HTTP MCP endpoint at /mcp. MCP uses the same OIDC issuer/audience/JWKS as FastAPI.
+4. Verify that only the expected five read-only NinjaOne tools are listed. Listing does not enable a tool: every call still uses ToolGateway and database policy.
+5. Test an ungranted tool, an out-of-scope device, disabled integration and disabled tool; each must fail before the NinjaOne connector is invoked.
+
+### Troubleshooting
+
+- OAuth authorize returns an active-user error: provision and activate the exact OIDC subject in the tenant directory.
+- Delegated sign-in refuses a missing session ID: verify the IdP token includes sid; do not replace it with a client-supplied value.
+- OAuth callback reports invalid/consumed state: start a new authorization; the state cannot be replayed.
+- Token encryption not configured or decrypt fails: verify the same Fernet key is configured on every worker that shares the database. Do not rotate it without a re-encryption plan.
+- MCP returns 421 Misdirected Request: add the exact public host (and required host:* entry) to MCP_ALLOWED_HOSTS, then restart.
+- MCP returns 401: verify bearer token signature, issuer, audience and JWKS configuration against the harness OIDC settings.
+- MCP lists a tool but invocation is denied: enable the tool and integration, then inspect the technician's permission grant and exact device resource scope.
+- NinjaOne returns 403: the vendor-side API application/technician does not have the necessary NinjaOne permissions. Harness RBAC cannot elevate the external identity.
+- Script execution is not available: this branch deliberately exposes only script metadata and scripting options; approved execution belongs to Phase 12.

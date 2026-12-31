@@ -73,3 +73,36 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | RTM-005 | State-changing tool has no enabled read-only verifier | Runtime contract resolution fails closed |
 | RTM-006 | Tenant runtime snapshot is requested | Only IDs and policy version are returned; no credentials |
 | RTM-007 | Runtime resolver/database is unavailable | ToolGateway stops before connector invocation |
+
+
+## Phase 11 NinjaOne and MCP acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| N1-001 | Admin registers NinjaOne with an unsupported origin | Rejected before integration is stored |
+| N1-002 | Admin registers NinjaOne without client ID or secret reference | Rejected |
+| N1-003 | NinjaOne integration is created | Five reviewed read tools are seeded disabled and audited |
+| N1-004 | Tool or integration is disabled after earlier successful access | Next ToolGateway call denied before network request |
+| N1-005 | M2M token is requested repeatedly for one tenant/integration/config | One client-credentials token request is made while token is valid |
+| N1-006 | M2M request is made for another tenant | No token-cache cross-tenant reuse |
+| N1-007 | Technician begins delegated authorization without sid | Refused; no account-wide token fallback |
+| N1-008 | OAuth authorization starts | Random state is hashed, one-use, expiring, session-bound and PKCE S256 is included |
+| N1-009 | OAuth callback exchanges code | Uses matching redirect URI, client credentials and the stored PKCE verifier |
+| N1-010 | Callback state is replayed or expired | Rejected |
+| N1-011 | Tenant user is disabled during OAuth | Callback does not persist a delegated credential |
+| N1-012 | Technician tokens are stored | Access/refresh token values are encrypted at rest; raw tokens never appear in API output or audit |
+| N1-013 | Same technician uses another OIDC browser session | Cannot reuse the first session's delegated token |
+| N1-014 | Technician credential is revoked | Harness-side encrypted credential is deleted and revocation is audited |
+| N1-015 | Delegated access token expires with refresh token | Refresh is performed and rotated credentials are encrypted before persistence |
+| N1-016 | Device ID is numeric and tool requires resource scope | Canonical string device ID is checked against exact resource grants |
+| N1-017 | NinjaOne connector receives POST, arbitrary path or non-approved origin | Rejected before HTTP request |
+| N1-018 | NinjaOne rate-limits or returns 401/403 | Sanitized failure; no retry/write privilege is invented |
+| MCP-001 | MCP request has invalid harness OIDC bearer token | Rejected by the MCP resource-server verifier |
+| MCP-002 | MCP user has no active tenant directory mapping | Tool call denied before connector invocation |
+| MCP-003 | MCP tool is listed but not enabled in admin tool catalogue | Tool invocation denied |
+| MCP-004 | MCP technician calls device outside exact resource scope | Tool invocation denied |
+| MCP-005 | MCP tool catalogue is listed | Only the five reviewed read-only NinjaOne operations are registered |
+| MCP-006 | MCP app is mounted in FastAPI | Host lifespan starts/stops the MCP session manager |
+| MCP-007 | Production MCP host is not allowlisted | App configuration fails or transport rejects the request |
+| MCP-008 | A caller attempts script execution or arbitrary HTTP through MCP | No such tool/operation is registered |
+

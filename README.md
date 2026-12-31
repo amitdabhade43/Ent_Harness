@@ -4,7 +4,7 @@ A vendor-neutral, policy-controlled enterprise IT operations platform. The harne
 
 The first implementation integration is NinjaOne. Microsoft Graph and ServiceNow adapter foundations are also present. The platform is designed to expand through shared connector and tool contracts rather than vendor-specific logic inside specialists.
 
-> **Current development branch:** phase-10-llm-runtime-and-policy-wiring  
+> **Current development branch:** phase-11-ninjaone-api-mcp-and-technician-oauth  
 > **Default branch:** main (kept unchanged; phase branches have not been merged)  
 > **Maturity:** development foundation; not yet production-ready.
 
@@ -106,6 +106,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 9 | [phase-9-operational-readiness-and-bounded-autonomy](https://github.com/amitdabhade43/Ent_Harness/tree/phase-9-operational-readiness-and-bounded-autonomy) | OIDC/JWKS validation, migration foundation, container and operations docs |
 | 9A | [phase-9a-persistence-backed-admin-control-plane](https://github.com/amitdabhade43/Ent_Harness/tree/phase-9a-persistence-backed-admin-control-plane) | Tenant-persisted admin CRUD, local RBAC, policy activation, audit-integrated mutations and API explorer |
 | 10 | [phase-10-llm-runtime-and-policy-wiring](https://github.com/amitdabhade43/Ent_Harness/tree/phase-10-llm-runtime-and-policy-wiring) | Local/hosted chat inference adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool configuration loading |
+| 11 | [phase-11-ninjaone-api-mcp-and-technician-oauth](https://github.com/amitdabhade43/Ent_Harness/tree/phase-11-ninjaone-api-mcp-and-technician-oauth) | Fixed-origin NinjaOne read API set, M2M and per-session PKCE technician OAuth, encrypted token storage, protected Streamable HTTP MCP tools and disabled-by-default reviewed tool catalogue |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -184,12 +185,12 @@ See the security boundaries document, acceptance matrix and production checklist
 
 | Connector | Current state | Important limitation |
 |---|---|---|
-| NinjaOne | Adapter boundary and operation-binding contract | Live transport, reviewed operation bindings, technician/M2M credential resolution and tenant validation still required |
+| NinjaOne | Fixed-origin read transport, five reviewed read operations, separate M2M and per-session delegated OAuth, encrypted token storage and protected MCP server | Live non-production tenant consent and end-to-end vendor acceptance remain required; writes and script execution are intentionally not exposed |
 | Microsoft Graph | Fixed-origin v1.0 read adapter for users, groups and Intune managed devices | Requires tenant-consented Graph permissions, applicable Intune licensing and real token-provider configuration |
 | ServiceNow | Fixed incident-table list/get/create/update adapter | Needs instance credentials, vendor ACL validation, tool registration, approvals and readback verification |
 | Additional systems | Connector contract available | Each system requires reviewed schemas, scopes, risk, audit and integration tests |
 
-Registering integration metadata does not automatically connect a vendor API. The admin catalogue is persistent configuration; loading it into live connector instances and safely reloading runtime configuration is still required before live operation.
+Registering a NinjaOne integration with integration_id=ninjaone seeds five reviewed tool definitions as disabled. An administrator must explicitly enable the required tools after assigning permissions and scopes. The connector only exposes static, reviewed GET endpoints; persisted configuration does not let a model construct URLs, HTTP methods or vendor operations.
 
 ## 8. Technology
 
@@ -274,6 +275,105 @@ create_app exposes app.state.runtime_configuration, app.state.build_tool_gateway
 - Deep Agents remain optional and disabled unless explicitly configured. Their runtime construction and tool wrapping remain deployment/bootstrap work.
 - Runtime database policy/tool resolution is available to ToolGateway instances that use the configured loader; a complete background worker, supervisor-to-specialist execution loop and dynamic connector lifecycle are subsequent integration work.
 
+
+## 8B. Phase 11 — NinjaOne APIs, technician OAuth and MCP
+
+Phase 11 adds a concrete NinjaOne integration while retaining the harness's tenant identity, policy, approval and audit boundaries.
+
+### Reviewed read-only NinjaOne operations
+
+| Harness operation ID | NinjaOne endpoint | Permission |
+|---|---|---|
+| devices.list | GET /v2/devices | device:read |
+| device.get | GET /v2/device/{device_id} | device:read |
+| organizations.list | GET /v2/organizations | device:read |
+| automation.scripts.list | GET /v2/automation/scripts | automation:script:list |
+| device.scripting_options | GET /v2/device/{device_id}/scripting/options | automation:script:list |
+
+The HTTP transport accepts only the fixed NinjaOne tenant origins (app.ninjarmm.com, eu.ninjarmm.com, oc.ninjarmm.com), reviewed /v2/ paths and GET operations. It validates paging/filter parameters and sanitizes vendor errors. Device detail and device scripting-options operations require an exact device resource scope. List operations remain limited by the technician's tenant permissions and vendor account boundary.
+
+When a Platform Owner creates the NinjaOne integration, the service seeds the five corresponding tool catalogue entries. All are disabled by default. The Platform Owner must enable the integration, explicitly enable only the approved tools, grant the corresponding permission IDs and assign resource scopes before the runtime can invoke them.
+
+### Configure the NinjaOne integration
+
+Create the integration through /api/v1/admin/integrations (or the Platform Owner console). Example metadata:
+
+    {
+      "integration_id": "ninjaone",
+      "display_name": "NinjaOne",
+      "vendor": "NinjaOne",
+      "product": "RMM",
+      "base_url": "https://eu.ninjarmm.com",
+      "auth_mode": "application",
+      "credential_ref": "env://NINJAONE_CLIENT_SECRET",
+      "config_json": {
+        "client_id": "[NinjaOne OAuth client ID]",
+        "scopes": ["monitoring", "management"]
+      },
+      "enabled": false
+    }
+
+For M2M authentication use auth_mode=application. NinjaOne client credentials are resolved from the external credential resolver; the returned access token is cached in process memory by tenant and integration/config identity and is not persisted to the database. Vendor-side API scopes and the NinjaOne account's permissions remain authoritative.
+
+For technician-delegated authentication use auth_mode=delegated and add a registered redirect_uri to config_json:
+
+    "config_json": {
+      "client_id": "[NinjaOne OAuth client ID]",
+      "redirect_uri": "https://[your-harness-host]/api/v1/integrations/ninjaone/oauth/callback",
+      "scopes": ["monitoring", "management"]
+    }
+
+Register that exact redirect URI in the NinjaOne OAuth application. Local development may use an explicit http://localhost:<port>/... redirect; production redirects must use HTTPS. The integration still stores only credential_ref, never the OAuth client secret itself.
+
+The default development EnvironmentCredentialResolver accepts env://NAME references from process environment or the local .env file. For production, inject a resolver backed by the organization's approved secret manager. Do not commit .env or secret values.
+
+### Technician OAuth lifecycle
+
+The authenticated technician routes are:
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | /api/v1/integrations/ninjaone/oauth/authorize?integration_id=ninjaone | Start the authorization-code flow and return the NinjaOne authorization URL |
+| GET | /api/v1/integrations/ninjaone/oauth/callback | Exchange the returned code after validating one-use state and PKCE |
+| GET | /api/v1/integrations/ninjaone/oauth/status?integration_id=ninjaone | Return connection status, expiry and granted scopes for this browser session |
+| DELETE | /api/v1/integrations/ninjaone/oauth/connection?integration_id=ninjaone | Revoke this harness-side delegated credential |
+
+Delegated access is keyed by tenant, authenticated technician subject, OIDC sid browser session and integration ID. The authorization state is hashed, one-use, expires, and is bound to that exact identity/session. The authorization request uses PKCE S256. The callback rechecks the tenant user is active before saving the encrypted token. Access and refresh token ciphertext is encrypted using Fernet with NINJAONE_TOKEN_ENCRYPTION_KEY; the key is supplied by the environment and is not stored in the database. API operations use only the matching technician/session token. A different technician or browser session cannot reuse it.
+
+The identity provider must issue an OIDC sid claim for the delegated flow. If the access token has no session ID, delegated sign-in is refused rather than falling back to an unbound technician credential. Local user mapping must exist and be active. Disabling the user causes subsequent ToolGateway authorization and delegated OAuth checks to fail.
+
+Generate an encryption key once for the deployment and store it in a durable secret store:
+
+    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+
+Keep this key stable and backed up. Key rotation and bulk re-encryption of stored OAuth rows are not yet automated; plan a controlled re-encryption before changing it. Revoking a technician connection deletes the harness-side encrypted credential. It does not claim to revoke the token at NinjaOne's authorization server.
+
+### Protected MCP server
+
+The optional MCP server uses the MCP Python SDK v2 Streamable HTTP transport. Install the optional dependency:
+
+    python -m pip install -e ".[dev,workflow,mcp]"
+
+Set configuration in .env:
+
+    MCP_ENABLED=true
+    MCP_RESOURCE_URL=http://localhost:8000/mcp
+    MCP_ALLOWED_HOSTS=localhost:8000
+    MCP_ALLOWED_ORIGINS=http://localhost:5173
+
+Production must use an HTTPS MCP_RESOURCE_URL and explicit MCP_ALLOWED_HOSTS; set MCP_ALLOWED_ORIGINS for browser-based clients. MCP is disabled by default. It requires the database and the same configured OIDC issuer/audience/JWKS that authenticate the harness. The MCP token verifier delegates to the harness OIDC validator, then passes the validated tenant, principal, roles and session into the same database-bound ToolGateway used by application workflows.
+
+The MCP server currently advertises five read-only tools: ninjaone_list_devices, ninjaone_get_device, ninjaone_list_organizations, ninjaone_list_automation_scripts, and ninjaone_get_device_scripting_options. Tool invocations reload active tenant policy, user/role grants, tool enabled state and integration state before the connector is called. A tool shown by MCP discovery is not thereby authorized; disabled tools and out-of-scope devices are denied at invocation.
+
+### Phase 11 boundaries
+
+- No NinjaOne writes, automation script execution, run-as action execution, deletion or arbitrary REST/MCP calls are exposed. Phase 11 only reads script-library metadata and per-device scripting options.
+- The tool catalogue and MCP tool surface are a reviewed static operation set. Arbitrary base URLs and API paths are not dynamically loaded from admin metadata.
+- The MCP server requires a valid harness OIDC bearer token; it is not a separate identity provider and does not grant NinjaOne permissions.
+- Real NinjaOne OAuth consent, external permission checks, vendor rate-limit behavior and live responses still require validation against a non-production NinjaOne tenant.
+- Production secret-manager adapters, multi-worker M2M cache invalidation and token-key rotation procedures remain deployment work.
+- Full supervisor-to-specialist routing, approved script execution, exact-action approvals, external readback and GenUI/AG-UI streaming are subsequent work.
+
 ## 9. Local development
 
 ### Backend
@@ -350,8 +450,10 @@ Branches are cumulative. Keep main unchanged until code review and explicit merg
 - The database-backed runtime loader and fresh-per-invocation ToolGateway checks are implemented. Production worker bootstrap must consistently construct every live ToolGateway through app.state.build_tool_gateway; connector instances still require explicit reviewed registration.
 - Full supervisor-to-specialist dispatch, specialist-specific model assignment, provider fallback/health routing, streaming and complete task/event persistence remain outstanding.
 - Production secret-manager drivers are not included. The development credential resolver supports env:// references only; Vault/Azure/AWS resolver injection and production tenant-isolation testing remain outstanding.
-- Live provider credential tests and local Foundry Local/Ollama deployment validation have not been run.
-- Complete integration validation against non-production NinjaOne, Entra/Graph and ServiceNow tenants.
+- Live provider credentials and local Foundry Local/Ollama deployments have not been tested.
+- Non-production NinjaOne OAuth consent, delegated token refresh, external API permissions, rate limits and live response shapes still require tenant acceptance testing.
+- Key rotation/re-encryption, distributed token refresh coordination and production secret-manager adapters remain operational tasks.
+- Complete integration validation against non-production Entra/Graph and ServiceNow tenants.
 - Approval/execution atomicity or recoverable outbox behavior across approval consumption and execution-record creation.
 - Independent WORM audit archive, signing keys, retention, legal hold and restricted database privileges.
 - Full administration UX forms and lifecycle workflows beyond the generic API explorer.
