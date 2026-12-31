@@ -1,9 +1,9 @@
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from harness.main import Settings, create_app
 from harness.persistence.database import create_schema
-from harness.persistence.models import Base
 from harness.security.models import PrincipalContext
 from harness.security.oidc import AuthenticationError
 
