@@ -26,7 +26,16 @@
 
 Automated tests were added for provider request/response protocols, hosted/local credential behavior, provider selection/tenant isolation, active user requirements, policy revocation, stale policy rejection and tool/integration disablement.
 
-CI run and exact test/coverage results will be added after the Phase 10 branch workflow completes.
+Verified on December 31, 2026, at commit 110424aeac514abf2e457f1443b95e6aadcf54ec:
+
+- 60 backend tests passed.
+- 76% total backend coverage reported.
+- Ruff lint passed.
+- Alembic migration validation passed (migrations 0001 and 0002; Phase 10 adds no schema migration).
+- pip-audit passed.
+- React/TypeScript production build passed.
+
+[View the successful GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52947341434).
 
 ## Deliberate limitations
 
