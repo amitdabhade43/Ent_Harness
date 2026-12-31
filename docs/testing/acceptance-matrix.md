@@ -49,3 +49,27 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | ADM-012 | API is called without configured database | Admin endpoint returns service unavailable |
 | ADM-013 | User/role/tool/integration query crosses tenant boundary | No cross-tenant row is returned |
 | ADM-014 | Model provider default references missing/disabled provider | Setting change rejected |
+
+
+## Phase 10 inference and runtime acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| LLM-001 | Tenant chooses a Foundry Local/OpenAI-compatible provider | Same normalized completion interface is returned |
+| LLM-002 | Tenant chooses Ollama | Native /api/chat request and normalized usage/result |
+| LLM-003 | Tenant chooses Anthropic | Messages API request uses its API-key header and normalized response |
+| LLM-004 | Tenant chooses Azure OpenAI without api_version | Request rejected before network invocation |
+| LLM-005 | Hosted provider has no resolved credential | Inference fails closed; no unauthenticated request |
+| LLM-006 | Provider endpoint uses nonlocal HTTP or embedded credentials | Provider configuration rejected |
+| LLM-007 | Tenant A selects a provider ID that exists only in Tenant B | Provider not found; no cross-tenant model use |
+| LLM-008 | Model provider is disabled after it was selected | Next inference request is rejected |
+| LLM-009 | Provider error body contains credential material | Error message does not include response body or credential |
+| LLM-010 | Model returns malformed JSON or unknown specialist | Interpretation rejected; no workflow dispatch |
+| LLM-011 | Assistant interpretation endpoint is called | execution_started=false; no tool invocation |
+| RTM-001 | Permission is revoked after an earlier successful tool call | Next invocation reloads policy and is denied |
+| RTM-002 | Caller passes a stale permissive policy snapshot to runtime-bound ToolGateway | Persisted current policy takes precedence |
+| RTM-003 | Tool is disabled or linked integration is disabled | Next invocation denied before connector call |
+| RTM-004 | Tenant user mapping is missing, pending or disabled | Runtime policy resolution fails closed |
+| RTM-005 | State-changing tool has no enabled read-only verifier | Runtime contract resolution fails closed |
+| RTM-006 | Tenant runtime snapshot is requested | Only IDs and policy version are returned; no credentials |
+| RTM-007 | Runtime resolver/database is unavailable | ToolGateway stops before connector invocation |

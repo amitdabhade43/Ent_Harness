@@ -1,6 +1,6 @@
 """Runtime tool gateway: schema validation and authorization before connector invocation."""
 
-from typing import Any
+from typing import Any, Protocol
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
@@ -37,6 +37,14 @@ class ToolOutputInvalid(ToolInvocationError):
     pass
 
 
+class RuntimeConfigurationSource(Protocol):
+    async def resolve_authorization_policy(self, principal: PrincipalContext) -> AuthorizationPolicy: ...
+
+    async def resolve_tool_contract(
+        self, principal: PrincipalContext, tool_id: str
+    ) -> ToolContract: ...
+
+
 class ToolGateway:
     """The only supported path from an agent/runtime to a connector tool."""
 
@@ -45,10 +53,13 @@ class ToolGateway:
         tools: ToolRegistry,
         connectors: ConnectorRegistry,
         authorization: AuthorizationGateway,
+        *,
+        runtime_configuration: RuntimeConfigurationSource | None = None,
     ) -> None:
         self._tools = tools
         self._connectors = connectors
         self._authorization = authorization
+        self._runtime_configuration = runtime_configuration
 
     def evaluate(
         self,
@@ -58,9 +69,21 @@ class ToolGateway:
         tool_id: str,
         payload: dict[str, Any],
     ) -> tuple[ToolContract, AuthorizationDecision]:
-        """Validate a proposed call and return its current policy decision."""
+        """Validate a call with an explicitly supplied trusted policy snapshot."""
 
         contract = self._tools.get(tool_id)
+        return self._evaluate_contract(
+            contract=contract, principal=principal, policy=policy, payload=payload
+        )
+
+    def _evaluate_contract(
+        self,
+        *,
+        contract: ToolContract,
+        principal: PrincipalContext,
+        policy: AuthorizationPolicy,
+        payload: dict[str, Any],
+    ) -> tuple[ToolContract, AuthorizationDecision]:
         if not contract.enabled:
             raise ToolAccessDenied("Tool is disabled by platform administration.")
         try:
@@ -91,7 +114,7 @@ class ToolGateway:
         self,
         *,
         principal: PrincipalContext,
-        policy: AuthorizationPolicy,
+        policy: AuthorizationPolicy | None = None,
         tool_id: str,
         payload: dict[str, Any],
         trace_id: str,
@@ -101,8 +124,27 @@ class ToolGateway:
         # approval_verified is an internal service flag. It must never be exposed as a
         # user/model tool argument; only the ExecutionCoordinator sets it after consuming
         # an exact-action approval record.
-        contract, decision = self.evaluate(
-            principal=principal, policy=policy, tool_id=tool_id, payload=payload
+        if self._runtime_configuration is not None:
+            try:
+                # Fresh tenant-scoped reads on every invocation make revocations,
+                # policy activation and tool/integration disablement effective immediately.
+                contract = await self._runtime_configuration.resolve_tool_contract(principal, tool_id)
+                current_policy = await self._runtime_configuration.resolve_authorization_policy(principal)
+            except Exception as exc:
+                raise ToolAccessDenied(
+                    "Current tenant runtime configuration could not be verified; execution was stopped."
+                ) from exc
+        else:
+            contract = self._tools.get(tool_id)
+            current_policy = policy
+            if current_policy is None:
+                raise ToolAccessDenied("A trusted authorization policy is required.")
+
+        contract, decision = self._evaluate_contract(
+            contract=contract,
+            principal=principal,
+            policy=current_policy,
+            payload=payload,
         )
         if decision.effect == "DENY":
             raise ToolAccessDenied(f"{decision.reason_code}: {decision.reason}")

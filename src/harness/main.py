@@ -10,7 +10,11 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from harness.api.routes.admin import router as admin_router
+from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
+from harness.inference.gateway import DatabaseModelGateway
+from harness.inference.routes import router as assistant_router
 from harness.persistence.database import create_session_factory, dispose_session_factory
+from harness.runtime.configuration import DatabaseRuntimeConfigurationLoader
 from harness.security.oidc import OIDCAuthenticator
 
 
@@ -65,6 +69,8 @@ def create_app(
     *,
     oidc_authenticator=None,
     session_factory=None,
+    credential_resolver: CredentialResolver | None = None,
+    model_gateway: DatabaseModelGateway | None = None,
 ) -> FastAPI:
     """Create an app with injectable identity and database dependencies for tests."""
 
@@ -91,11 +97,30 @@ def create_app(
         configured_sessions = create_session_factory(config.database_url)
         owns_session_factory = True
     application.state.session_factory = configured_sessions
+    application.state.runtime_configuration = (
+        DatabaseRuntimeConfigurationLoader(configured_sessions) if configured_sessions else None
+    )
+    application.state.build_tool_gateway = (
+        application.state.runtime_configuration.build_tool_gateway
+        if application.state.runtime_configuration is not None else None
+    )
+    application.state.model_gateway = model_gateway or (
+        DatabaseModelGateway(
+            configured_sessions,
+            credentials=credential_resolver or EnvironmentCredentialResolver(),
+        )
+        if configured_sessions else None
+    )
 
     if owns_session_factory:
         @application.on_event("shutdown")
         async def close_database() -> None:
             await dispose_session_factory(configured_sessions)
+
+    if application.state.model_gateway is not None and model_gateway is None:
+        @application.on_event("shutdown")
+        async def close_model_gateway() -> None:
+            await application.state.model_gateway.close()
 
     application.add_middleware(SecurityHeadersMiddleware)
     if config.parsed_cors_origins:
@@ -121,6 +146,7 @@ def create_app(
 
     application.include_router(_versioned_health_router(config.api_v1_prefix))
     application.include_router(admin_router, prefix=config.api_v1_prefix)
+    application.include_router(assistant_router, prefix=config.api_v1_prefix)
 
     @application.get("/", include_in_schema=False)
     async def root() -> dict[str, str]:

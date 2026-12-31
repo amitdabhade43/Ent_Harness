@@ -15,6 +15,7 @@ Branches are cumulative and must be created in this order. Each phase branch con
 | 8 | `phase-8-enterprise-integration-expansion` | Microsoft Graph/Entra, selected ITSM, Intune/endpoint/security and further adapters | Cross-system access and correlation tests pass |
 | 9 | `phase-9-operational-readiness-and-bounded-autonomy` | CI/security scanning, deployment/runbooks, backup/restore, load/recovery tests, scheduled/event workflows | Operational readiness review and full acceptance suite pass |
 | 9A | `phase-9a-persistence-backed-admin-control-plane` | Tenant-backed users, roles, permissions, scopes, tools, specialists, integrations, policies, model metadata, safe settings and audited admin API/UI explorer | Admin CRUD, tenant isolation, secret rejection, migrations and admin security tests pass |
+| 10 | `phase-10-llm-runtime-and-policy-wiring` | Local/hosted Model Gateway, provider-specific HTTP adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool/integration resolution | Provider protocol tests, tenant isolation, credential handling, immediate policy/tool revocation tests and full CI pass |
 
 ## Branch discipline
 
@@ -32,3 +33,14 @@ Branches are cumulative and must be created in this order. Each phase branch con
 Phase 9A is a follow-up hardening branch based on the Phase 9 baseline, not a rewrite of the workflow or integration layers. Platform Owner bootstrap remains tied to verified identity-provider claims. Tenant-scoped user/role records and effective local roles are stored in PostgreSQL. All administrative mutations append the audit event in the same transaction.
 
 The current admin API catalogue is persistent management data. Runtime loading/reloading into live connector and ToolGateway instances is a subsequent integration gate; registering a tool does not automatically make it executable.
+
+
+## Phase 10 implementation notes
+
+Phase 10 introduces a provider-neutral HTTP inference layer. Local endpoints (Foundry Local, Ollama and OpenAI-compatible local servers) and hosted endpoints use one normalized message/result contract. The tenant default provider is selected server-side for every request; no API key is stored in provider settings. The default resolver is development-only (env://); production secret-manager adapters must be injected.
+
+The assistant interpretation route validates model JSON and returns a proposed specialist/entity interpretation only. It does not dispatch a specialist or execute tools.
+
+The database runtime loader reads current tenant policy, user/role grants, resource scopes, tool enabled state and linked integration enabled state without caching. Runtime workers must construct ToolGateway instances through the app's build_tool_gateway factory. Connectors remain reviewed process registrations; dynamically loading arbitrary operations or base URLs from the database is intentionally unsupported.
+
+Phase 10 does not deliver provider failover, specialist-specific model routing, a complete agent conversation runtime, GenUI streaming, MCP transport or a live NinjaOne connector. Those remain later work.

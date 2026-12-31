@@ -4,7 +4,7 @@ A vendor-neutral, policy-controlled enterprise IT operations platform. The harne
 
 The first implementation integration is NinjaOne. Microsoft Graph and ServiceNow adapter foundations are also present. The platform is designed to expand through shared connector and tool contracts rather than vendor-specific logic inside specialists.
 
-> **Current development branch:** phase-9a-persistence-backed-admin-control-plane  
+> **Current development branch:** phase-10-llm-runtime-and-policy-wiring  
 > **Default branch:** main (kept unchanged; phase branches have not been merged)  
 > **Maturity:** development foundation; not yet production-ready.
 
@@ -105,6 +105,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 8 | [phase-8-enterprise-integration-expansion](https://github.com/amitdabhade43/Ent_Harness/tree/phase-8-enterprise-integration-expansion) | Microsoft Graph and ServiceNow adapter foundations |
 | 9 | [phase-9-operational-readiness-and-bounded-autonomy](https://github.com/amitdabhade43/Ent_Harness/tree/phase-9-operational-readiness-and-bounded-autonomy) | OIDC/JWKS validation, migration foundation, container and operations docs |
 | 9A | [phase-9a-persistence-backed-admin-control-plane](https://github.com/amitdabhade43/Ent_Harness/tree/phase-9a-persistence-backed-admin-control-plane) | Tenant-persisted admin CRUD, local RBAC, policy activation, audit-integrated mutations and API explorer |
+| 10 | [phase-10-llm-runtime-and-policy-wiring](https://github.com/amitdabhade43/Ent_Harness/tree/phase-10-llm-runtime-and-policy-wiring) | Local/hosted chat inference adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool configuration loading |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -121,7 +122,7 @@ Phase 9A replaces the earlier diagnostic-only admin endpoints with database-back
 - **Specialists:** manage the eight baseline specialist profiles, tool allowlists, deterministic/Deep Agent mode, delegation depth and call budgets.
 - **Integrations:** register vendor/product metadata, fixed base URL, authentication mode, safe configuration and external credential reference.
 - **Policies:** create immutable tenant policy definitions and activate a single current version per tenant. Activation archives the previous active version.
-- **Model providers:** record provider type, endpoint, model name, non-secret settings and optional credential reference.
+- **Model providers:** record provider type, endpoint, model name, non-secret settings and optional credential reference. Phase 10 adds runtime HTTP adapters and tenant-default provider selection; the configured provider is resolved for each inference request.
 - **Platform settings:** update a strict allowlist of typed settings. Arbitrary keys and secret-like fields are rejected.
 - **Audit:** list tenant audit events and verify the tenant hash chain.
 
@@ -172,7 +173,7 @@ The React admin console validates the Platform Owner token through /whoami and t
 - Application/M2M identity is distinguished from technician identity where the token provides the application identity claim.
 - Platform Owner authorization is based on verified IdP claims, not user/model arguments or locally assignable role grants.
 - Local role and user status is read from the tenant database on authenticated requests when the database is configured.
-- Tool visibility is not an authorization boundary. The live runtime must load persisted policy and re-check it through AuthorizationGateway for every tool call.
+- Tool visibility is not an authorization boundary. Phase 10 adds a database-backed runtime configuration resolver that can load the current tool/integration state and active tenant policy for every ToolGateway invocation; runtime workers must construct gateways with that resolver.
 - Destructive operations remain denied by default. High/destructive operations require approval according to policy.
 - State-changing tools must declare a verification tool before they can be enabled in the admin catalogue.
 - Credential values, API keys and tokens are rejected from integration/model configuration. Only supported reference URIs are stored.
@@ -197,9 +198,81 @@ Registering integration metadata does not automatically connect a vendor API. Th
 - **Complex specialist runtime:** optional Deep Agents, selectively enabled.
 - **Frontend:** React 18, TypeScript, Vite.
 - **Integration:** REST/OpenAPI, MCP-ready tool contract boundary, httpx transport, OIDC/JWKS.
+- **Inference:** tenant-aware Model Gateway with HTTP adapters for Ollama, Foundry Local, OpenAI-compatible endpoints, OpenAI, Azure OpenAI and Anthropic.
 - **Migrations:** Alembic.
 - **Quality:** pytest, pytest-asyncio, Ruff, coverage and pip-audit in GitHub Actions.
 - **Deployment foundation:** non-root Python container and Docker Compose PostgreSQL/API services.
+
+
+## 8A. Phase 10 — Model Gateway and live tenant runtime configuration
+
+Phase 10 turns the persisted model-provider catalogue into a usable inference layer and adds uncached database-backed policy/tool resolution for runtime ToolGateway instances.
+
+### Model providers
+
+The provider-neutral DatabaseModelGateway selects the tenant's default_model_provider setting, loads the provider row on every request, checks that it is enabled and resolves its credential reference for that tenant. No provider credentials or model clients are stored in the database. There is no automatic provider fallback.
+
+| Provider type | Request protocol | Typical configured base URL |
+|---|---|---|
+| foundry_local | OpenAI-compatible /chat/completions | http://localhost:<port>/v1 |
+| openai_compatible | OpenAI-compatible /chat/completions | https://<approved-host>/v1 |
+| ollama | Native /api/chat | http://localhost:11434 |
+| openai | OpenAI chat completions | https://api.openai.com/v1 |
+| azure_openai | Azure deployment chat completions; requires settings_json.api_version | https://<resource>.openai.azure.com |
+| anthropic | Messages API /v1/messages | https://api.anthropic.com |
+
+ModelProviderConfig accepts HTTPS endpoints. Plain HTTP is accepted only for explicit local endpoints (localhost, 127.0.0.1, ::1 or host.docker.internal) with a port. Endpoints cannot contain user-info, query strings or fragments. Prompt and response sizes, timeout, temperature and output-token limits are bounded. Provider errors are sanitized; response bodies, tokens and API keys are not copied into exception messages.
+
+### Credential resolution
+
+The default development resolver supports explicit env://VARIABLE_NAME references only. Existing secret://, vault://, azure-key-vault:// and aws-secrets-manager:// references require a production CredentialResolver implementation injected into create_app. Do not put API keys in settings_json, environment values in Git, or credential values in the admin API payload.
+
+Example local endpoint metadata (create it through the Platform Owner model-provider API; this is illustrative configuration, not a pre-seeded provider):
+
+    {
+      "provider_id": "local-qwen",
+      "display_name": "Local Qwen",
+      "provider_type": "foundry_local",
+      "base_url": "http://localhost:5273/v1",
+      "model_name": "qwen-local",
+      "credential_ref": null,
+      "settings_json": {"temperature": 0.1, "max_tokens": 1200},
+      "enabled": true
+    }
+
+Set the tenant default_model_provider setting to local-qwen. For Ollama, use provider type ollama, a local base URL such as http://localhost:11434, and the model tag installed in the Ollama service. For a hosted provider, configure its credential reference and inject a resolver that reads from the approved secret manager.
+
+### Intent interpretation API
+
+The authenticated endpoint POST /api/v1/assistant/interpret sends the message to the tenant's enabled default model and validates a constrained JSON result:
+
+    {
+      "message": "Find device VM-68B761 and check its operating system."
+    }
+
+It returns a concise summary, intent label, suggested specialist and explicitly extracted entities. It also returns specialist_enabled and execution_started: false. This endpoint is an inference smoke-test/intent-classification surface only: it does not dispatch a specialist, invoke a tool, approve an operation or execute an action. Unknown specialist IDs and malformed model output are rejected.
+
+The endpoint requires a validated OIDC principal and an active tenant user mapping. Model selection is server-side; callers cannot select another tenant's provider or pass credentials.
+
+### Runtime configuration and ToolGateway enforcement
+
+DatabaseRuntimeConfigurationLoader provides:
+- Current AuthorizationPolicy from the tenant's active policy, user/role grants, explicit denies and resource scopes.
+- Current persisted ToolContract only when its tool and linked integration are enabled for the authenticated tenant.
+- An enabled specialist view with tool allowlists intersected against the currently enabled tenant tools.
+- A sanitized runtime snapshot containing IDs and policy version only, without credentials.
+
+The loader deliberately does not cache authorization decisions. When passed to ToolGateway(runtime_configuration=...), every invocation reloads the persisted tool/integration state and current policy. A stale policy object supplied by a caller is ignored in this mode. Missing tenant user mappings, inactive users, disabled tools/integrations, invalid contracts and policy/database errors fail closed before the connector is called. State-changing tool contracts must still have an enabled read-only verification tool.
+
+create_app exposes app.state.runtime_configuration, app.state.build_tool_gateway, and app.state.model_gateway when a database is configured. The worker/connector bootstrap must use app.state.build_tool_gateway(tool_registry, connector_registry) so each live ToolGateway is attached to this resolver. Connector instances themselves remain fixed, reviewed process registrations; Phase 10 does not dynamically instantiate arbitrary base URLs or operations from database records.
+
+### Important Phase 10 boundaries
+
+- The model can interpret intent and propose a specialist; it cannot decide authorization or approval.
+- The assistant endpoint does not run tools and is not the final agent chat/supervisor.
+- Local and hosted inference use the same request/result interface. Provider failover, per-specialist provider assignments, streaming and model health scoring are not implemented.
+- Deep Agents remain optional and disabled unless explicitly configured. Their runtime construction and tool wrapping remain deployment/bootstrap work.
+- Runtime database policy/tool resolution is available to ToolGateway instances that use the configured loader; a complete background worker, supervisor-to-specialist execution loop and dynamic connector lifecycle are subsequent integration work.
 
 ## 9. Local development
 
@@ -274,14 +347,15 @@ Branches are cumulative. Keep main unchanged until code review and explicit merg
 ## 12. Known gaps before production
 
 - Full OIDC browser login (authorization code + PKCE), secure server-side session/revocation and user provisioning integration.
-- Database policy resolver wired into every live LangGraph/ToolGateway invocation, with immediate re-check after permission changes.
-- Persistent tool/specialist/integration catalogue loaded into the running runtime, with safe configuration reload and cache invalidation.
-- Secret-manager drivers, vendor OAuth implementations and tenant-specific credential isolation.
+- The database-backed runtime loader and fresh-per-invocation ToolGateway checks are implemented. Production worker bootstrap must consistently construct every live ToolGateway through app.state.build_tool_gateway; connector instances still require explicit reviewed registration.
+- Full supervisor-to-specialist dispatch, specialist-specific model assignment, provider fallback/health routing, streaming and complete task/event persistence remain outstanding.
+- Production secret-manager drivers are not included. The development credential resolver supports env:// references only; Vault/Azure/AWS resolver injection and production tenant-isolation testing remain outstanding.
+- Live provider credential tests and local Foundry Local/Ollama deployment validation have not been run.
 - Complete integration validation against non-production NinjaOne, Entra/Graph and ServiceNow tenants.
 - Approval/execution atomicity or recoverable outbox behavior across approval consumption and execution-record creation.
 - Independent WORM audit archive, signing keys, retention, legal hold and restricted database privileges.
 - Full administration UX forms and lifecycle workflows beyond the generic API explorer.
-- Task persistence, worker/queue runtime, event streaming/AG-UI, operational telemetry, rate limits, load testing, restore drills and incident runbooks.
+- Durable task/worker queue runtime, final conversational agent UI, event streaming/AG-UI, operational telemetry, rate limits, load testing, restore drills and incident runbooks.
 - Threat model, penetration test, privacy review and organization-specific compliance mapping.
 
 The harness is a governed development foundation—not an autonomous production IT operator or a compliance certification product.
