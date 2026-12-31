@@ -1053,13 +1053,19 @@ class AdminControlPlane:
                 AdminUserRoleRow.tenant_id == self.tenant_id,
                 AdminUserRoleRow.principal_id == principal_id,
             ))).all()
+            assigned_role_ids = [row.role_id for row in assignments]
+            enabled_roles = (await session.scalars(select(AdminRoleRow).where(
+                AdminRoleRow.tenant_id == self.tenant_id,
+                AdminRoleRow.role_id.in_(assigned_role_ids) if assigned_role_ids else False,
+                AdminRoleRow.enabled.is_(True),
+            ))).all() if assigned_role_ids else []
         from harness.security.authorization import AuthorizationGateway
 
         target = PrincipalContext(
             principal_id=principal_id,
             tenant_id=self.tenant_id,
             principal_type="technician",
-            roles=tuple(sorted(row.role_id for row in assignments)),
+            roles=tuple(sorted(row.role_id for row in enabled_roles)),
             authenticated=True,
         )
         result = AuthorizationGateway().effective_access(target, policy)
