@@ -365,10 +365,17 @@ function App() {
           </div>
           {method !== "GET" && <textarea className="field" style={{marginTop:9}} spellCheck={false} value={body} onChange={event => setBody(event.target.value)} />}
           <div className="toolbar" style={{marginTop:10}}>
-            <span className="muted">Use the sample payload as a starting point; review every write before submitting.</span>
-            <button className="action" onClick={() => void execute(requestPath, method, body)} disabled={!accessToken || loading}>
-              {loading ? "Sending…" : "Send request"}
-            </button>
+            <span className="muted">Review every write and its target before submitting.</span>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {selected.sampleBody && <button className="action secondary" onClick={() => {
+                setRequestPath(selected.samplePath ?? selected.path);
+                setMethod(selected.samplePath && selected.samplePath !== selected.path ? "PUT" : "POST");
+                setBody(selected.sampleBody ?? "");
+              }}>Load write example</button>}
+              <button className="action" onClick={() => void execute(requestPath, method, body)} disabled={!accessToken || loading}>
+                {loading ? "Sending…" : "Send request"}
+              </button>
+            </div>
           </div>
           {requestError && <div className="error">{requestError}</div>}
           {lastStatus !== null && <div className="status" style={{marginTop:12}}>HTTP {lastStatus}</div>}
