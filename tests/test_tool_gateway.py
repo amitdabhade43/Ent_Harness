@@ -4,7 +4,12 @@ from harness.integrations.base import ConnectorExecutionContext, ConnectorRegist
 from harness.security.authorization import AuthorizationGateway
 from harness.security.models import AuthorizationPolicy, PrincipalContext
 from harness.tools.contracts import ToolContract
-from harness.tools.gateway import ToolAccessDenied, ToolApprovalRequired, ToolGateway, ToolInputInvalid
+from harness.tools.gateway import (
+    ToolAccessDenied,
+    ToolApprovalRequired,
+    ToolGateway,
+    ToolInputInvalid,
+)
 from harness.tools.registry import ToolRegistry
 
 

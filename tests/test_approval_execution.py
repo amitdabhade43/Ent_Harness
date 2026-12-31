@@ -220,16 +220,16 @@ async def test_duplicate_idempotency_key_returns_cached_success(services):
     pending = await create_and_approve(
         approvals, contract, owner, {"device_id": "device-1"}, "action-3"
     )
-    kwargs = dict(
-        principal=owner,
-        policy=policy(),
-        tool_id=contract.tool_id,
-        payload={"device_id": "device-1"},
-        trace_id="trace-1",
-        action_id="action-3",
-        idempotency_key="idem-3",
-        approval_id=pending.approval_id,
-    )
+    kwargs = {
+        "principal": owner,
+        "policy": policy(),
+        "tool_id": contract.tool_id,
+        "payload": {"device_id": "device-1"},
+        "trace_id": "trace-1",
+        "action_id": "action-3",
+        "idempotency_key": "idem-3",
+        "approval_id": pending.approval_id,
+    }
     first = await coordinator.execute(**kwargs)
     second = await coordinator.execute(**kwargs)
     assert first == second
@@ -244,16 +244,16 @@ async def test_idempotency_key_cannot_be_reused_for_changed_action(services):
     pending = await create_and_approve(
         approvals, contract, owner, original, "action-4"
     )
-    kwargs = dict(
-        principal=owner,
-        policy=policy(),
-        tool_id=contract.tool_id,
-        payload=original,
-        trace_id="trace-1",
-        action_id="action-4",
-        idempotency_key="idem-4",
-        approval_id=pending.approval_id,
-    )
+    kwargs = {
+        "principal": owner,
+        "policy": policy(),
+        "tool_id": contract.tool_id,
+        "payload": original,
+        "trace_id": "trace-1",
+        "action_id": "action-4",
+        "idempotency_key": "idem-4",
+        "approval_id": pending.approval_id,
+    }
     await coordinator.execute(**kwargs)
     with pytest.raises(IdempotencyConflict):
         await coordinator.execute(**{**kwargs, "payload": {

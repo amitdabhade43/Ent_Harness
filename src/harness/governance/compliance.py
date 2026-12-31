@@ -1,7 +1,7 @@
 """Evidence-linked compliance control and assessment management."""
 
 import time
-from typing import Literal
+from typing import ClassVar, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -44,7 +44,9 @@ class ComplianceAssessment(BaseModel):
 class ComplianceService:
     """Controls are admin-managed; assessments require explicit governance roles."""
 
-    ADMIN_ROLES = {"platform-owner", "compliance-admin", "security-admin"}
+    ADMIN_ROLES: ClassVar[set[str]] = {
+        "platform-owner", "compliance-admin", "security-admin"
+    }
 
     def __init__(
         self,
