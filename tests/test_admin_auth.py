@@ -17,7 +17,7 @@ class FakeAuthenticator:
 
 def test_admin_requires_bearer_token():
     app = create_app(
-        Settings(app_env="test"),
+        Settings(app_env="test", database_url=""),
         oidc_authenticator=FakeAuthenticator(None),
     )
     response = TestClient(app).get("/api/v1/admin/whoami")
@@ -51,7 +51,8 @@ def test_owner_api_returns_only_verified_context_and_capability_status():
     assert whoami.status_code == 200
     assert whoami.json()["principal_id"] == "owner-1"
     assert "token" not in whoami.text.lower()
-    assert capabilities.json()["capabilities"]["admin_crud_apis"] == "not_implemented"
+    # A capability read requires the database-backed control plane.
+    assert capabilities.status_code == 503
 
 
 def test_security_headers_are_present():
