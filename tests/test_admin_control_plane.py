@@ -246,7 +246,7 @@ def test_integration_tool_specialist_model_and_settings_admin(app_client):
             "base_url": "https://eu.ninjarmm.com",
             "auth_mode": "application",
             "credential_ref": "vault://enterprise/ninjaone/m2m",
-            "config_json": {"region": "eu"},
+            "config_json": {"region": "eu", "client_id": "ninjaone-test-client", "scopes": ["monitoring"]},
             "enabled": True,
         },
     )
