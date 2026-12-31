@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ent-harness.local/schemas/audit-event.schema.json",
+  "title": "Enterprise Audit Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "occurred_at", "tenant_id", "event_type", "actor", "correlation", "source", "outcome"],
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "tenant_id": {"type": "string", "minLength": 1},
+    "event_type": {"type": "string", "minLength": 1},
+    "actor": {
+      "type": "object",
+      "required": ["principal_id", "principal_type"],
+      "properties": {
+        "principal_id": {"type": "string"},
+        "principal_type": {"enum": ["technician", "service_principal", "system", "administrator"]},
+        "delegated_identity_id": {"type": ["string", "null"]},
+        "session_id": {"type": ["string", "null"]}
+      }
+    },
+    "correlation": {
+      "type": "object",
+      "required": ["task_id", "trace_id"],
+      "properties": {
+        "task_id": {"type": "string"},
+        "action_id": {"type": ["string", "null"]},
+        "trace_id": {"type": "string"}
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["component"],
+      "properties": {
+        "component": {"type": "string"},
+        "specialist": {"type": ["string", "null"]},
+        "tool_id": {"type": ["string", "null"]},
+        "integration_id": {"type": ["string", "null"]},
+        "policy_version": {"type": ["string", "null"]}
+      }
+    },
+    "outcome": {"enum": ["success", "denied", "pending", "failure", "unknown", "partial"]},
+    "reason_code": {"type": ["string", "null"]},
+    "resource_ref": {"type": ["string", "null"]},
+    "parameters_hash": {"type": ["string", "null"]},
+    "approval_id": {"type": ["string", "null"]},
+    "external_reference": {"type": ["string", "null"]},
+    "data": {"type": "object", "description": "Sanitized, classified metadata only; never include credentials or unrestricted raw vendor payloads."},
+    "integrity": {
+      "type": "object",
+      "properties": {
+        "previous_event_hash": {"type": ["string", "null"]},
+        "event_hash": {"type": ["string", "null"]},
+        "signature_key_id": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

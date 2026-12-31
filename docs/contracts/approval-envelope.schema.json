@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ent-harness.local/schemas/approval-envelope.schema.json",
+  "title": "Approval Envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["approval_id", "tenant_id", "requester_id", "action_id", "tool_id", "operation_id", "resource_ref", "parameters_hash", "policy_version", "expires_at", "status"],
+  "properties": {
+    "approval_id": {"type": "string", "minLength": 1},
+    "tenant_id": {"type": "string", "minLength": 1},
+    "requester_id": {"type": "string", "minLength": 1},
+    "delegated_identity_id": {"type": ["string", "null"]},
+    "action_id": {"type": "string", "minLength": 1},
+    "tool_id": {"type": "string", "minLength": 1},
+    "operation_id": {"type": "string", "minLength": 1},
+    "resource_ref": {"type": "string", "minLength": 1},
+    "parameters_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "policy_version": {"type": "string", "minLength": 1},
+    "expires_at": {"type": "string", "format": "date-time"},
+    "status": {"enum": ["pending", "approved", "rejected", "expired", "cancelled", "consumed"]},
+    "approver_id": {"type": ["string", "null"]},
+    "decision_at": {"type": ["string", "null"], "format": "date-time"},
+    "decision_reason": {"type": ["string", "null"]}
+  }
+}
