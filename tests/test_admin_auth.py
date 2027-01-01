@@ -60,3 +60,19 @@ def test_security_headers_are_present():
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_locally_assigned_platform_owner_role_cannot_promote_technician():
+    from harness.api.auth import require_platform_owner
+    from fastapi import HTTPException
+    principal = PrincipalContext(
+        principal_id="tech-2", tenant_id="tenant-a",
+        principal_type="technician", roles=("platform-owner",),
+        identity_provider_roles=("helpdesk",), authenticated=True,
+    )
+    try:
+        require_platform_owner(principal)
+    except HTTPException as exc:
+        assert exc.status_code == 403
+    else:
+        raise AssertionError("A locally assigned Platform Owner role must not grant IdP authority.")
