@@ -88,6 +88,6 @@ def require_platform_owner(
 ) -> PrincipalContext:
     # Bootstrap Platform Owner authority is sourced only from verified OIDC claims.
     # Local tenant roles cannot promote a caller into Platform Owner.
-    if principal.principal_type != "administrator" and "platform-owner" not in principal.roles:
+    if principal.principal_type != "administrator" and "platform-owner" not in principal.identity_provider_roles:
         raise HTTPException(status_code=403, detail="Platform Owner role is required.")
     return principal
