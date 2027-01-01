@@ -13,6 +13,7 @@ from starlette.responses import Response
 from harness.api.routes.admin import router as admin_router
 from harness.api.routes.automation import router as automation_router
 from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
+from harness.api.routes.specialist_workspace import router as specialist_workspace_router
 from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
 from harness.inference.gateway import DatabaseModelGateway
 from harness.inference.routes import router as assistant_router
@@ -246,6 +247,7 @@ def create_app(
     application.include_router(assistant_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
     application.include_router(automation_router, prefix=config.api_v1_prefix)
+    application.include_router(specialist_workspace_router, prefix=config.api_v1_prefix)
 
     if application.state.ninjaone_mcp_server is not None:
         @application.on_event("startup")

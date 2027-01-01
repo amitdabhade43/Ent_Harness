@@ -339,3 +339,67 @@ class NinjaOneOAuthCredentialRow(Base):
     expires_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class SpecialistSkillRow(Base):
+    __tablename__ = "specialist_skills"
+    __table_args__ = (
+        Index("ix_specialist_skills_tenant_specialist_enabled", "tenant_id", "specialist_id", "enabled"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    skill_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    specialist_id: Mapped[str] = mapped_column(String(96), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class SpecialistSkillVersionRow(Base):
+    __tablename__ = "specialist_skill_versions"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    skill_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class TaskWorkspaceArtifactRow(Base):
+    __tablename__ = "task_workspace_artifacts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "task_id", "path", name="uq_task_workspace_tenant_path"),
+        Index("ix_task_workspace_tenant_task", "tenant_id", "task_id"),
+    )
+
+    artifact_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    owner_principal_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    path: Mapped[str] = mapped_column(String(240), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class TaskContextSummaryRow(Base):
+    __tablename__ = "task_context_summaries"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    task_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_principal_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    summary_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
