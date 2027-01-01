@@ -474,6 +474,10 @@ Phase 14 adds tenant-scoped Markdown skills and a persistent task workspace.
 
 Migration 0004_specialist_workspace adds tenant skills, immutable skill versions, task artifacts and context summaries. Run alembic upgrade head before using these endpoints. Skills are stored in the tenant database; skills/README.md documents the format and guardrails.
 
+### Phase 14 CI verification
+
+Phase 14 final head: [4a0949a](https://github.com/amitdabhade43/Ent_Harness/commit/4a0949acd959b32519b7f164b8a91c787e20f854). GitHub Actions [run 53086471430](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53086471430) passed both backend and frontend jobs: 77 backend tests passed, 72% total coverage, Ruff, Alembic through migration 0004, pip-audit (no known vulnerabilities), and React/TypeScript production build.
+
 ## 9. Local development
 
 ### Backend
