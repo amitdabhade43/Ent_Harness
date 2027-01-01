@@ -384,7 +384,7 @@ async def test_review_refuses_non_get_and_semantically_destructive_operations(se
 
 
 def test_openapi_v2_and_oversized_documents_are_rejected():
-    with pytest.raises(OpenAPICatalogError, match="OpenAPI 3.0"):
+    with pytest.raises(OpenAPICatalogError, match=r"OpenAPI 3\.0"):
         parse_openapi_document({"swagger": "2.0", "paths": {}})
     oversized = sample_spec()
     oversized["x-large"] = "x" * (8 * 1024 * 1024)
