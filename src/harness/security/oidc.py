@@ -86,6 +86,7 @@ class OIDCAuthenticator:
             tenant_id=tenant_id,
             principal_type=principal_type,
             roles=roles,
+            identity_provider_roles=roles,
             session_id=claims.get("sid") if isinstance(claims.get("sid"), str) else None,
             authenticated=True,
         )
