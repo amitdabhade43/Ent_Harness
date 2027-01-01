@@ -18,6 +18,8 @@ class PrincipalContext(BaseModel):
     tenant_id: str = Field(min_length=1)
     principal_type: Literal["technician", "service_principal", "administrator", "system"]
     roles: tuple[str, ...] = ()
+    # Immutable roles derived directly from verified IdP claims, before local role merging.
+    identity_provider_roles: tuple[str, ...] = ()
     session_id: str | None = None
     delegated_identity_id: str | None = None
     authenticated: bool = False
