@@ -318,7 +318,7 @@ export default function AguiExecutionWorkspace({ apiBase, accessToken }: Props) 
         {specialistCards.map((item, index) => <article className="agui-item" key={String(item.specialistRunId) + index}>
           <div className="agui-item-head"><strong>{String(item.specialistId ?? "Specialist")}</strong><span>{String(item.status ?? "unknown")}</span></div>
           <div className="agui-muted agui-code">{String(item.specialistRunId ?? "")}</div>
-          {item.failureCode && <div className="agui-error">{String(item.failureCode)}</div>}
+          {typeof item.failureCode === "string" && <div className="agui-error">{item.failureCode}</div>}
         </article>)}
       </div>
     </section>}
