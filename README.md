@@ -504,6 +504,10 @@ The plan is supplied as a typed request; this phase does not yet generate the pl
 
 Migration 0005_specialist_runtime adds specialist run and lifecycle event tables. Apply alembic upgrade head before using the APIs.
 
+### Phase 15 CI verification
+
+Phase 15 final implementation head: [861bbd3](https://github.com/amitdabhade43/Ent_Harness/commit/861bbd31bba7db3cbbee52e75b672dd05fdba621). [GitHub Actions run 53087373112](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53087373112) passed: 83 backend tests, 73% total coverage, Ruff, Alembic through 0005_specialist_runtime, pip-audit with no known vulnerabilities, and frontend production build.
+
 ## 9. Local development
 
 ### Backend
