@@ -133,6 +133,9 @@ class TaskEventService:
         if not tenant_id or not principal_id:
             raise TaskEventError("Tenant and principal identity are required.")
         _validate_event(event_type, payload)
+        raw_encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(raw_encoded) > MAX_EVENT_BYTES:
+            raise TaskEventError("AG-UI event input exceeds the 48 KiB event-size limit.")
         safe_payload = sanitize_event_value(payload)
         timestamp_ms = int(time.time() * 1000)
         if event_type in {"RUN_STARTED", "RUN_FINISHED"} and safe_payload.get("threadId") != task_id:

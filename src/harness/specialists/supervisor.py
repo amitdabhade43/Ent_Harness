@@ -175,6 +175,7 @@ def _evidence_table(tool_result: Any) -> dict[str, Any] | None:
             else:
                 projected_row[key] = "[COMPLEX VALUE OMITTED]"
         projected.append(projected_row)
+    total = None
     candidate_total = metadata.get("total", metadata.get("totalCount", metadata.get("total_matches")))
     if isinstance(candidate_total, int) and not isinstance(candidate_total, bool) and candidate_total >= 0:
         total = candidate_total
