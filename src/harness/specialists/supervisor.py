@@ -8,7 +8,7 @@ import time
 from typing import Any, Protocol
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from harness.security.models import PrincipalContext
 from harness.specialists.delegation import DelegationDenied, DelegationGrant, DelegationGuard
@@ -38,6 +38,20 @@ class ToolCallSpec(BaseModel):
     tool_id: str = Field(min_length=3, max_length=128)
     payload: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def reject_credential_inputs(self):
+        def inspect(value: Any) -> None:
+            if isinstance(value, dict):
+                for key, nested in value.items():
+                    if re.search(r"(?i)(access.?token|refresh.?token|client.?secret|password|authorization|private.?key)", str(key)):
+                        raise ValueError("Specialist tool plans cannot carry credentials or bearer tokens.")
+                    inspect(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    inspect(nested)
+        inspect(self.payload)
+        return self
+
 
 class ChildSpecialistTask(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -50,12 +64,32 @@ class ChildSpecialistTask(BaseModel):
     evidence_refs: tuple[str, ...] = Field(default=(), max_length=40)
     parallel: bool = False
 
+    @field_validator("instruction")
+    @classmethod
+    def scrub_instruction(cls, value: str) -> str:
+        return sanitize_workspace_content(value[:2000])
+
+    @field_validator("facts")
+    @classmethod
+    def scrub_facts(cls, value: dict[str, str]) -> dict[str, str]:
+        return {str(key)[:128]: sanitize_workspace_content(str(item)[:4000]) for key, item in value.items()}
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def scrub_evidence_refs(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(sanitize_workspace_content(item[:512]) for item in value)
+
 
 class SpecialistTaskPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     objective: str = Field(min_length=1, max_length=2000)
     children: tuple[ChildSpecialistTask, ...] = Field(min_length=1, max_length=8)
     timeout_seconds: int = Field(default=45, ge=1, le=120)
+
+    @field_validator("objective")
+    @classmethod
+    def scrub_objective(cls, value: str) -> str:
+        return sanitize_workspace_content(value[:2000])
 
 
 class SpecialistExecutionContext(BaseModel):
@@ -329,7 +363,7 @@ class BoundedSpecialistSupervisor:
             grant_id=str(uuid4()), task_id=task_id, tenant_id=current_principal.tenant_id,
             principal_id=current_principal.principal_id, specialist_id="supervisor",
             allowed_tool_ids=tuple(read_tool_ids), allowed_resource_refs=tuple(sorted(resources)),
-            expires_at_epoch=now + plan.timeout_seconds + 30,
+            expires_at_epoch=now + plan.timeout_seconds * len(plan.children) + 30,
             max_tool_calls=self._max_total_tool_calls, depth=0,
         )
 
@@ -447,7 +481,7 @@ class BoundedSpecialistSupervisor:
                 )
                 return {"run_id": run_id, "specialist_id": child.specialist_id,
                         "status": "succeeded", "result": safe_result}
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await self._lifecycle.finish_run(
                     tenant_id=current_principal.tenant_id, task_id=task_id,
                     run_id=run_id, status="timed_out", failure_code="TIMEOUT",
@@ -473,7 +507,7 @@ class BoundedSpecialistSupervisor:
             sequential_indices = [i for i, item in enumerate(prepared) if not item["child"].parallel]
             if parallel_indices:
                 parallel_results = await asyncio.gather(*(execute(prepared[i]) for i in parallel_indices))
-                for index, result in zip(parallel_indices, parallel_results):
+                for index, result in zip(parallel_indices, parallel_results, strict=True):
                     results[index] = result
             for index in sequential_indices:
                 results[index] = await execute(prepared[index])
