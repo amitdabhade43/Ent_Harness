@@ -175,7 +175,7 @@ const modules: Record<ModuleKey, ModuleDefinition> = {
     path: "/api/v1/agui/tasks",
     description: "Run bounded specialist plans and inspect replayable AG-UI lifecycle events, evidence tables and execution performance.",
   },
-  script-batches: {
+  "script-batches": {
     label: "Script batch runner",
     group: "Operations",
     path: "/api/v1/automation/ninjaone/script-batches",

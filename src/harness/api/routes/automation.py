@@ -2,7 +2,7 @@
 
 import hashlib
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -802,7 +802,7 @@ async def reconcile_ninjaone_script_batch(
                 evidence = {"status": "unknown", "correlation": "invalid-submission-time"}
             else:
                 start_time = datetime.fromtimestamp(
-                    max(0, submitted_at - 60), timezone.utc,
+                    max(0, submitted_at - 60), UTC,
                 ).isoformat().replace("+00:00", "Z")
                 activity_payload = {
                     "device_id": tracking["device_id"],
