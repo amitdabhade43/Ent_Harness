@@ -536,6 +536,10 @@ Phase 16 imports a bounded OpenAPI 3.0/3.1 document into a tenant-versioned cata
 | POST | /api/v1/ninjaone/openapi/operations/{runtime_operation_id}/revoke | Disable tool and remove its binding |
 
 Migration 0006_ninjaone_openapi_catalog adds tenant catalogue snapshots, operation/field indexes and reviewed-binding records. Apply alembic upgrade head before importing a catalogue. Discovery does not bypass the ToolGateway or current authorization policy.
+### Phase 16 CI verification
+
+Phase 16 final implementation commit: [fcc6d55](https://github.com/amitdabhade43/Ent_Harness/commit/fcc6d553a052e8ee0a1843d2f5f7c3c9bb4386d1). [GitHub Actions run 53089479790](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53089479790) passed: **92 backend tests**, **75% coverage**, Ruff, Alembic through `0006_ninjaone_openapi_catalog`, pip-audit with no known vulnerabilities, and the frontend production build.
+
 ## 9. Local development
 
 ### Backend

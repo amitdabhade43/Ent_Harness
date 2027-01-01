@@ -37,4 +37,13 @@
 
 ## Validation
 
-CI pending. Record the exact Actions run, test count, coverage, migration, dependency-audit and frontend results after the final branch head completes CI.
+- Backend: **92 passed**, 92 warnings, in 7.89 seconds.
+- Coverage: **75%** (5,208 statements; 1,319 missed).
+- Ruff: passed.
+- Alembic: passed through `0006_ninjaone_openapi_catalog`.
+- pip-audit: no known vulnerabilities found.
+- Frontend production build: passed.
+- Both GitHub Actions jobs: passed.
+- [GitHub Actions run 53089479790](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53089479790).
+
+**Final implementation commit:** fcc6d553a052e8ee0a1843d2f5f7c3c9bb4386d1
