@@ -348,31 +348,35 @@ class AdminControlPlane:
             if integrations:
                 from harness.integrations.ninjaone.adapter import NINJAONE_DEFAULT_TOOL_CATALOG
 
-                script_tool = next(
+                seed_tools = [
                     item for item in NINJAONE_DEFAULT_TOOL_CATALOG
-                    if item["tool_id"] == "ninjaone.automation.script.run"
-                )
-                for _integration in integrations:
-                    tool_key = {
-                        "tenant_id": self.tenant_id,
-                        "tool_id": script_tool["tool_id"],
+                    if item["tool_id"] in {
+                        "ninjaone.automation.script.run",
+                        "ninjaone.end_user.device_access.add",
                     }
-                    if await session.get(AdminToolRow, tool_key) is None:
-                        seeded_tool = AdminToolRow(
-                            tenant_id=self.tenant_id,
-                            **script_tool,
-                            created_by="system-bootstrap",
-                            created_at_epoch=now,
-                            updated_at_epoch=now,
-                        )
-                        session.add(seeded_tool)
-                        _append_audit(
-                            session, self._principal,
-                            event_type="admin.tool.created",
-                            resource_type="tool",
-                            resource_id=seeded_tool.tool_id,
-                            changed_fields=sorted(script_tool),
-                        )
+                ]
+                for _integration in integrations:
+                    for seed_tool in seed_tools:
+                        tool_key = {
+                            "tenant_id": self.tenant_id,
+                            "tool_id": seed_tool["tool_id"],
+                        }
+                        if await session.get(AdminToolRow, tool_key) is None:
+                            seeded_tool = AdminToolRow(
+                                tenant_id=self.tenant_id,
+                                **seed_tool,
+                                created_by="system-bootstrap",
+                                created_at_epoch=now,
+                                updated_at_epoch=now,
+                            )
+                            session.add(seeded_tool)
+                            _append_audit(
+                                session, self._principal,
+                                event_type="admin.tool.created",
+                                resource_type="tool",
+                                resource_id=seeded_tool.tool_id,
+                                changed_fields=sorted(seed_tool),
+                            )
             await _flush_pending_audit(session)
             await session.flush()
 
@@ -751,6 +755,25 @@ class AdminControlPlane:
                 raise AdminValidationError("The referenced integration must be registered first.")
             if data["enabled"] and not integration.enabled:
                 raise AdminValidationError("An enabled tool requires an enabled integration.")
+            if data["tool_id"] == "ninjaone.end_user.device_access.add":
+                fixed = {
+                    "integration_id": "ninjaone",
+                    "operation_id": "end_user.device_access.add",
+                    "risk": "high",
+                    "permission": "access:grant",
+                    "resource_scope_required": True,
+                    "resource_ref_field": "end_user_id",
+                    "idempotency": "never_retry",
+                    "verification_tool_id": "ninjaone.end_user.device_access.readback",
+                }
+                if any(data.get(key) != value for key, value in fixed.items()):
+                    raise AdminValidationError("NinjaOne end-user device-access security fields are fixed by the platform.")
+                if data["enabled"] and (
+                    integration.vendor.lower() != "ninjaone"
+                    or not integration.enabled
+                    or integration.auth_mode != "delegated"
+                ):
+                    raise AdminValidationError("NinjaOne device-access changes require an enabled delegated integration.")
             if data["risk"] != "read" and data["enabled"] and not data.get("verification_tool_id"):
                 raise AdminValidationError("State-changing tools must declare a verification_tool_id.")
             now = _now()
@@ -815,6 +838,26 @@ class AdminControlPlane:
                     or integration.auth_mode != "delegated"
                 ):
                     raise AdminValidationError("NinjaOne script-run requires an enabled delegated integration.")
+            elif candidate["tool_id"] == "ninjaone.end_user.device_access.add":
+                fixed = {
+                    "integration_id": "ninjaone",
+                    "operation_id": "end_user.device_access.add",
+                    "risk": "high",
+                    "permission": "access:grant",
+                    "resource_scope_required": True,
+                    "resource_ref_field": "end_user_id",
+                    "idempotency": "never_retry",
+                    "verification_tool_id": "ninjaone.end_user.device_access.readback",
+                }
+                if any(candidate.get(key) != value for key, value in fixed.items()):
+                    raise AdminValidationError("NinjaOne end-user device-access security fields are fixed by the platform.")
+                if candidate["enabled"] and (
+                    integration is None
+                    or integration.vendor.lower() != "ninjaone"
+                    or not integration.enabled
+                    or integration.auth_mode != "delegated"
+                ):
+                    raise AdminValidationError("NinjaOne device-access changes require an enabled delegated integration.")
             elif candidate["risk"] != "read" and candidate["enabled"] and not candidate.get("verification_tool_id"):
                 raise AdminValidationError("State-changing tools must declare a verification_tool_id.")
             for key, value in changed.items():

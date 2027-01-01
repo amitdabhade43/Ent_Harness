@@ -50,7 +50,8 @@ class NinjaOneHTTPTransport:
     ) -> dict[str, Any]:
         normalized_method = method.upper()
         script_match = re.fullmatch(r"/v2/device/([1-9][0-9]*)/script/run", path)
-        if normalized_method not in {"GET", "POST"}:
+        access_match = re.fullmatch(r"/v2/user/end-user/([1-9][0-9]*)/device-access", path)
+        if normalized_method not in {"GET", "POST", "PATCH"}:
             raise NinjaOneHTTPError("NinjaOne transport method is not permitted.")
         if (
             not path.startswith("/v2/")
@@ -60,7 +61,8 @@ class NinjaOneHTTPTransport:
             or "?" in path
             or "#" in path
             or (normalized_method == "POST" and script_match is None)
-            or (normalized_method == "GET" and path.endswith("/script/run"))
+            or (normalized_method == "PATCH" and access_match is None)
+            or (normalized_method == "GET" and (path.endswith("/script/run") or path.endswith("/device-access")))
         ):
             raise NinjaOneHTTPError("NinjaOne operation path is not permitted.")
         if normalized_method == "POST":
@@ -80,6 +82,19 @@ class NinjaOneHTTPTransport:
                 or not context.principal.session_id
             ):
                 raise NinjaOneHTTPError("NinjaOne script submission envelope is invalid.")
+
+        if normalized_method == "PATCH":
+            device_ids = payload.get("addDeviceIds") if isinstance(payload, dict) else None
+            if (
+                set(payload) != {"addDeviceIds"}
+                or not isinstance(device_ids, list)
+                or not 1 <= len(device_ids) <= 100
+                or any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in device_ids)
+                or len(device_ids) != len(set(device_ids))
+                or context.principal.principal_type != "technician"
+                or not context.principal.session_id
+            ):
+                raise NinjaOneHTTPError("NinjaOne end-user device-access PATCH envelope is invalid.")
         integration_id = context.integration_id
         if integration_id != "ninjaone":
             raise NinjaOneHTTPError("NinjaOne integration binding is invalid.")
@@ -90,8 +105,8 @@ class NinjaOneHTTPTransport:
             })
             if row is None or not row.enabled or row.vendor.lower() != "ninjaone":
                 raise NinjaOneHTTPError("NinjaOne integration is unavailable for this tenant.")
-            if normalized_method == "POST" and row.auth_mode != "delegated":
-                raise NinjaOneHTTPError("NinjaOne script submission requires technician-delegated OAuth.")
+            if normalized_method in {"POST", "PATCH"} and row.auth_mode != "delegated":
+                raise NinjaOneHTTPError("NinjaOne state-changing operations require technician-delegated OAuth.")
             base_url = row.base_url.rstrip("/")
         parsed = urlparse(base_url)
         if (
@@ -125,22 +140,28 @@ class NinjaOneHTTPTransport:
                     ),
                     headers=headers,
                 )
-            else:
+            elif normalized_method == "POST":
                 response = await self._client.post(
                     f"{base_url}{path}",
                     json=payload,
                     headers=headers,
                 )
+            else:
+                response = await self._client.patch(
+                    f"{base_url}{path}",
+                    json=payload,
+                    headers=headers,
+                )
         except httpx.TimeoutException as exc:
-            if normalized_method == "POST":
+            if normalized_method in {"POST", "PATCH"}:
                 raise NinjaOneHTTPError(
-                    "NinjaOne script submission timed out; the outcome is unknown and must not be retried automatically."
+                    "NinjaOne state-changing request timed out; the outcome is unknown and must not be retried automatically."
                 ) from exc
             raise NinjaOneHTTPError("NinjaOne read request timed out.") from exc
         except httpx.HTTPError as exc:
-            if normalized_method == "POST":
+            if normalized_method in {"POST", "PATCH"}:
                 raise NinjaOneHTTPError(
-                    "NinjaOne script submission failed at the network boundary; the outcome may be unknown."
+                    "NinjaOne state-changing request failed at the network boundary; the outcome may be unknown."
                 ) from exc
             raise NinjaOneHTTPError("NinjaOne network request failed.") from exc
         if response.status_code == 429:
@@ -170,6 +191,28 @@ class NinjaOneHTTPTransport:
                 "device_id": device_id,
                 "completion_confirmed": False,
                 "response": vendor_result if isinstance(vendor_result, dict) else {},
+            }
+
+        if normalized_method == "PATCH":
+            if not 200 <= response.status_code < 300:
+                raise NinjaOneHTTPError(f"NinjaOne rejected the end-user device-access update (HTTP {response.status_code}).")
+            end_user_id = int(access_match.group(1)) if access_match else 0
+            vendor_result: dict[str, Any] = {}
+            if response.content:
+                try:
+                    raw_result = response.json()
+                    vendor_result = raw_result if isinstance(raw_result, dict) else {}
+                except ValueError as exc:
+                    raise NinjaOneHTTPError(
+                        "NinjaOne accepted the device-access request but returned an unsupported response body."
+                    ) from exc
+            return {
+                "accepted": True,
+                "http_status": response.status_code,
+                "end_user_id": end_user_id,
+                "added_device_ids": list(payload["addDeviceIds"]),
+                "completion_confirmed": False,
+                "response": vendor_result,
             }
         if response.is_error:
             raise NinjaOneHTTPError(f"NinjaOne rejected the API request (HTTP {response.status_code}).")

@@ -1,10 +1,13 @@
 """Fixed-operation NinjaOne connector with a guarded library-script submission."""
 
 from dataclasses import dataclass
+import re
 from typing import Any, Protocol
 from urllib.parse import quote
 
 from harness.integrations.base import ConnectorExecutionContext
+
+DEVICE_ACCESS_TOOL_ID = "ninjaone.end_user.device_access.add"
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,11 @@ NINJAONE_OPERATION_BINDINGS: dict[str, NinjaOneOperationBinding] = {
         method="POST",
         path="/v2/device/{device_id}/script/run",
         path_fields=("device_id",),
+    ),
+    "end_user.device_access.add": NinjaOneOperationBinding(
+        method="PATCH",
+        path="/v2/user/end-user/{end_user_id}/device-access",
+        path_fields=("end_user_id",),
     ),
 }
 
@@ -295,6 +303,48 @@ NINJAONE_DEFAULT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
         "timeout_seconds": 60,
         "enabled": False,
     },
+
+    {
+        "tool_id": DEVICE_ACCESS_TOOL_ID,
+        "version": "1.0.0",
+        "description": "Grant a bounded list of devices to one verified NinjaOne end-user accessible-device list. Requires exact-action approval and independent readback.",
+        "integration_id": "ninjaone",
+        "operation_id": "end_user.device_access.add",
+        "risk": "high",
+        "permission": "access:grant",
+        "input_schema": {
+            "type": "object",
+            "required": ["end_user_id", "end_user_email", "add_device_ids", "acknowledge_cross_organization"],
+            "properties": {
+                "end_user_id": {"type": "integer", "minimum": 1},
+                "end_user_email": {"type": "string", "format": "email", "minLength": 3, "maxLength": 320},
+                "add_device_ids": {
+                    "type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": True,
+                    "items": {"type": "integer", "minimum": 1},
+                },
+                "acknowledge_cross_organization": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+        "output_schema": {
+            "type": "object",
+            "required": ["accepted", "http_status", "end_user_id", "added_device_ids"],
+            "properties": {
+                "accepted": {"type": "boolean", "const": True},
+                "http_status": {"type": "integer", "minimum": 200, "maximum": 299},
+                "end_user_id": {"type": "integer", "minimum": 1},
+                "added_device_ids": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+                "completion_confirmed": {"type": "boolean", "const": False},
+            },
+            "additionalProperties": True,
+        },
+        "resource_scope_required": True,
+        "resource_ref_field": "end_user_id",
+        "idempotency": "never_retry",
+        "verification_tool_id": "ninjaone.end_user.device_access.readback",
+        "timeout_seconds": 60,
+        "enabled": False,
+    },
 )
 
 
@@ -327,6 +377,43 @@ class NinjaOneConnector:
                     operation_id=operation_id, payload=payload, context=context,
                 )
             raise LookupError(f"NinjaOne operation is not registered: {operation_id}")
+        if operation_id == "end_user.device_access.add":
+            if binding.method != "PATCH" or set(payload) != {
+                "end_user_id", "end_user_email", "add_device_ids", "acknowledge_cross_organization"
+            }:
+                raise ValueError("NinjaOne end-user device-access accepts only a user ID, unique device IDs, and explicit cross-organization acknowledgement.")
+            end_user_id = payload["end_user_id"]
+            device_ids = payload["add_device_ids"]
+            acknowledged = payload["acknowledge_cross_organization"]
+            end_user_email = payload["end_user_email"]
+            if isinstance(end_user_id, bool) or not isinstance(end_user_id, int) or end_user_id <= 0:
+                raise ValueError("NinjaOne end_user_id must be a positive integer.")
+            if (
+                not isinstance(end_user_email, str)
+                or len(end_user_email) > 320
+                or not re.fullmatch(r"[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+", end_user_email)
+            ):
+                raise ValueError("NinjaOne end_user_email must be a valid exact end-user email address.")
+            if (
+                not isinstance(device_ids, list) or not 1 <= len(device_ids) <= 100
+                or any(isinstance(item, bool) or not isinstance(item, int) or item <= 0 for item in device_ids)
+                or len(device_ids) != len(set(device_ids))
+            ):
+                raise ValueError("NinjaOne add_device_ids must contain one to 100 unique positive integer IDs.")
+            if not isinstance(acknowledged, bool):
+                raise ValueError("Cross-organization acknowledgement must be an explicit boolean.")
+            path = binding.path.replace("{end_user_id}", quote(str(end_user_id), safe=""))
+            result = await self._transport.request(
+                "PATCH", path, {"addDeviceIds": device_ids}, context,
+            )
+            return {
+                "accepted": result.get("accepted") is True,
+                "http_status": result.get("http_status", 0),
+                "end_user_id": end_user_id,
+                "added_device_ids": device_ids,
+                "completion_confirmed": False,
+                "vendor_response": result.get("response", {}),
+            }
         if operation_id == "automation.script.run":
             if binding.method != "POST" or set(payload) != {"device_id", "script_id", "run_as"}:
                 raise ValueError("NinjaOne script runs accept only a device, a library script ID and a run-as option.")

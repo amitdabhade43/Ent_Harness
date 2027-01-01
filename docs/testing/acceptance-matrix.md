@@ -172,3 +172,25 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | OPENAPI-014 | Dynamic GET invocation | Path encoded and query values restricted to reviewed parameter names |
 | OPENAPI-015 | Arbitrary host/method/header/body/query injection | No such dynamic execution surface; transport rejects attempts |
 | OPENAPI-016 | Another tenant searches catalogue | No cross-tenant catalogue or field visibility |
+## Phase 17 NinjaOne People and end-user Access acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| PEOPLE-001 | Search by exact person name/email | Only exact full-name/email/complete-token matches are returned |
+| PEOPLE-002 | Same numeric ID appears in end-user and technician inventory | Categories remain distinct; no ID-only merge |
+| PEOPLE-003 | Any required people inventory is partial or errors | Search returns complete=false and no selectable matches |
+| PEOPLE-004 | Person name has multiple category/identity matches | All matches are shown; no approval is prepared until one exact end-user is selected |
+| PEOPLE-005 | Selected ID/email no longer matches dedicated end-user detail | Access request is rejected |
+| PEOPLE-006 | User asks for accessible-device list | accessibleDeviceIds is authoritative; assignedDeviceIds is displayed separately |
+| PEOPLE-007 | A device detail cannot be retrieved | List is marked incomplete with the affected device ID and error |
+| PEOPLE-008 | Access request is for an existing accessible ID | That ID is omitted; if no new IDs remain, no approval is created |
+| PEOPLE-009 | Target device organization differs from the user organization | Preparation requires explicit cross-organization acknowledgement |
+| PEOPLE-010 | OpenAPI PATCH path/body schema is missing or incompatible | Access request fails closed before approval creation |
+| PEOPLE-011 | Caller is not a signed-in technician or NinjaOne uses M2M | State-changing request is rejected |
+| PEOPLE-012 | Requester attempts self-approval or approver lacks role | Existing ApprovalService rejects the decision |
+| PEOPLE-013 | Approved target/device/email changes before execute | Revalidation fails before PATCH submission |
+| PEOPLE-014 | PATCH is attempted on a different path/body/method | Fixed NinjaOne transport rejects it |
+| PEOPLE-015 | Same action is replayed or idempotency key is reused for different parameters | Exact-action approval/idempotency rejects duplicate or changed action |
+| PEOPLE-016 | PATCH is acknowledged but readback is not complete | Execution is not reported as verified; outcome remains unknown/verification_failed |
+| PEOPLE-017 | Device is only in assignedDeviceIds, not accessibleDeviceIds | Independent verifier reports failure |
+| PEOPLE-018 | Target list exceeds the current OpenAPI maxItems or 100 devices | Request is rejected or must be split into separately approved batches |

@@ -14,6 +14,7 @@ from harness.api.routes.admin import router as admin_router
 from harness.api.routes.automation import router as automation_router
 from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
 from harness.api.routes.ninjaone_openapi import router as ninjaone_openapi_router
+from harness.api.routes.people_access import router as people_access_router
 from harness.api.routes.specialists import router as specialists_router
 from harness.api.routes.specialist_workspace import router as specialist_workspace_router
 from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
@@ -139,6 +140,7 @@ def create_app(
     application.state.automation_approval_repository = None
     application.state.automation_execution_coordinator = None
     application.state.specialist_supervisor = None
+    application.state.ninjaone_people_access = None
     if configured_sessions is not None:
         from harness.approvals.service import ApprovalService, SQLAlchemyApprovalRepository
         from harness.execution.coordinator import ExecutionCoordinator
@@ -189,11 +191,22 @@ def create_app(
         application.state.automation_approvals = ApprovalService(
             application.state.automation_approval_repository
         )
+        from harness.integrations.ninjaone.people_access import (
+            NinjaOneDeviceAccessVerifier, NinjaOnePeopleAccessService,
+        )
+        application.state.ninjaone_people_access = NinjaOnePeopleAccessService(
+            configured_sessions, application.state.ninjaone_tool_gateway,
+        )
+        verification_registry = VerificationRegistry()
+        verification_registry.register(
+            "ninjaone.end_user.device_access.add",
+            NinjaOneDeviceAccessVerifier(application.state.ninjaone_people_access),
+        )
         application.state.automation_execution_coordinator = ExecutionCoordinator(
             gateway=application.state.ninjaone_tool_gateway,
             approvals=application.state.automation_approvals,
             executions=SQLAlchemyExecutionRepository(configured_sessions),
-            verifiers=VerificationRegistry(),
+            verifiers=verification_registry,
         )
         from harness.specialists.supervisor import BoundedSpecialistSupervisor, DatabaseSpecialistLifecycleStore
         from harness.specialists.workspace import SpecialistSkillService, SpecialistWorkspaceService
@@ -266,6 +279,7 @@ def create_app(
     application.include_router(assistant_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_openapi_router, prefix=config.api_v1_prefix)
+    application.include_router(people_access_router, prefix=config.api_v1_prefix)
     application.include_router(automation_router, prefix=config.api_v1_prefix)
     application.include_router(specialist_workspace_router, prefix=config.api_v1_prefix)
     application.include_router(specialists_router, prefix=config.api_v1_prefix)

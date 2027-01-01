@@ -112,6 +112,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 14 | [phase-14-skills-and-persistent-specialist-workspace](https://github.com/amitdabhade43/Ent_Harness/tree/phase-14-skills-and-persistent-specialist-workspace) | Tenant-managed Markdown skills with version history, selective specialist skill loading, persistent task artifacts and structured continuation summaries |
 | 15 | [phase-15-bounded-supervisor-and-specialist-runtime](https://github.com/amitdabhade43/Ent_Harness/tree/phase-15-bounded-supervisor-and-specialist-runtime) | Server-issued delegation grants, bounded parallel/sequential read-only specialist execution, fresh child contexts and durable lifecycle records |
 | 16 | [phase-16-dynamic-ninjaone-openapi-discovery](https://github.com/amitdabhade43/Ent_Harness/tree/phase-16-dynamic-ninjaone-openapi-discovery) | Tenant-versioned NinjaOne OpenAPI ingestion, operation and nested-field search, schema inspection, reviewed disabled GET-only bindings and fixed-origin dynamic transport |
+| 17 | [phase-17-enterprise-people-and-access-workflows](https://github.com/amitdabhade43/Ent_Harness/tree/phase-17-enterprise-people-and-access-workflows) | Exact People identity resolution, end-user accessible-device reads, and approval-gated delegated device-access grants with independent readback |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -540,6 +541,29 @@ Migration 0006_ninjaone_openapi_catalog adds tenant catalogue snapshots, operati
 
 Phase 16 final implementation commit: [fcc6d55](https://github.com/amitdabhade43/Ent_Harness/commit/fcc6d553a052e8ee0a1843d2f5f7c3c9bb4386d1). [GitHub Actions run 53089479790](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53089479790) passed: **92 backend tests**, **75% coverage**, Ruff, Alembic through `0006_ninjaone_openapi_catalog`, pip-audit with no known vulnerabilities, and the frontend production build.
 
+## 8G. Phase 17 — Enterprise People and end-user Access workflows
+
+Phase 17 adds tenant-scoped NinjaOne People resolution and a narrow end-user device-access workflow.
+
+- People search reads all four supported inventories: end users, general users/console users, technicians and contacts. It requires complete result pagination and uses exact email, exact full-name or complete first/last-name token matching; fuzzy people matches are never selected for a write.
+- Category/ID is the identity key. A matching numeric ID in a technician, console-user or contact record cannot be substituted for an end-user. The selected identity is bound to both its numeric end-user ID and exact email, and rechecked against the dedicated end-user details endpoint.
+- Accessible-device reads are based on accessibleDeviceIds. assignedDeviceIds is reported separately and is never interpreted as accessible-device access. Device results retain the system/device name, DNS name, ID and organization ID where returned.
+- The only new write is the fixed NinjaOne PATCH /v2/user/end-user/{id}/device-access, with addDeviceIds only. The request must reference the exact current OpenAPI operation definition and an integer-array request schema before an approval can be prepared.
+- State changes require a signed-in technician browser session, enabled NinjaOne integration, technician-delegated OAuth, current access:grant policy, an exact action approval from a different approver, a matching action hash and idempotency key.
+- Target user and every device are reread before approval and again before execution. Already-accessible IDs are removed from the grant. Cross-organization changes require explicit acknowledgement. One approval covers at most 100 device IDs, or the smaller current OpenAPI maxItems limit.
+- The transport allows PATCH only for the exact end-user device-access path and body. Arbitrary PATCH/REST execution is not added. Submission acknowledgement is not completion; the coordinator performs an independent readback and only verifies success when every approved ID appears in accessibleDeviceIds.
+- Failed or uncertain write outcomes must be reconciled from a fresh end-user readback; the workflow never asks the technician to retry automatically.
+
+### Phase 17 APIs
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | /api/v1/people/ninjaone/search?q={name-or-email} | Exact category-aware People search; incomplete inventories return no selectable matches |
+| GET | /api/v1/people/ninjaone/end-users/{end_user_id}/accessible-devices | Read direct accessible devices and report assigned devices separately |
+| POST | /api/v1/people/ninjaone/end-user-device-access/requests | Prepare a pending approval; no NinjaOne PATCH occurs |
+| POST | /api/v1/people/ninjaone/end-user-device-access/execute | Revalidate and execute an approved exact action, then independently verify readback |
+
+The new ninjaone.end_user.device_access.add tool is seeded disabled. It is fixed to risk=high, permission access:grant, end-user resource scope, never_retry idempotency and a mandatory readback verifier. Assign user:read, device:read and access:grant only to the required roles and exact user/device scopes; explicitly enable the tool only when the NinjaOne integration is delegated. No new database migration is required.
 ## 9. Local development
 
 ### Backend
@@ -601,6 +625,7 @@ Frontend production build:
 - 0003_ninjaone_oauth: one-time technician OAuth state and encrypted per-browser-session delegated credentials.
 - 0004_specialist_workspace: tenant-managed Markdown skills and version history, owner-bound task artifacts and structured continuation summaries.
 - 0005_specialist_runtime: bounded specialist parent/child run records and lifecycle events.
+- 0006_ninjaone_openapi_catalog: tenant-scoped NinjaOne OpenAPI snapshots, operation/field indexes and reviewed GET bindings.
 - The first tenant admin API request seeds baseline local roles and disabled specialist profiles. Seeding is idempotent.
 - create_schema() exists for tests/development only. Production and shared environments must use Alembic migrations.
 - Administrative records are tenant-scoped. Production deployments must also enforce database-level access controls and backup/restore procedures.

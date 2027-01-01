@@ -171,3 +171,33 @@ M2M uses client credentials and caches the access token in process memory for th
 7. A new catalogue import disables old reviewed tools and invalidates their bindings. Re-inspect/re-review before enabling. Use the revoke endpoint to disable an individual binding.
 8. The dynamic connector dispatches GET only through ToolGateway and the fixed-origin NinjaOne transport. No imported server URL, arbitrary host/method/body/header or non-scalar query parameter can execute.
 9. For stale catalogue/schema/resource binding failures, re-review the operation and verify role permission/resource scope before enabling. Audit events record imports, reviews, revocations and corresponding tool changes.
+## NinjaOne People and end-user device access (Phase 17)
+
+### Prerequisites
+
+1. Import the current NinjaOne OpenAPI 3.0/3.1 catalogue.
+2. Review and enable the required read GET operations. Grant user:read for end-user/user/technician/contact inventory and end-user details, plus device:read for device details. Add exact tenant resource scopes for every required person/device ID.
+3. Ensure the NinjaOne integration is enabled. For the write workflow, configure delegated authentication and complete technician OAuth in each technician browser session. M2M credentials alone cannot submit access changes.
+4. A Platform Owner must ensure the fixed ninjaone.end_user.device_access.add tool is registered and explicitly enabled only after its role grants, exact end-user resource scope and cross-organization policy have been reviewed. This tool is seeded disabled and is fixed to risk=high and access:grant.
+
+### Resolve a person and inspect access
+
+- Search with GET /api/v1/people/ninjaone/search?q=Rene. Check complete, category, record ID and exact email. If multiple results are returned, choose the intended end-user by its exact ID/email. A technician, console user or contact is not eligible for the documented direct device-access update.
+- Read GET /api/v1/people/ninjaone/end-users/{end_user_id}/accessible-devices. Treat accessibleDeviceIds as accessible-device evidence. assignedDeviceIds is a separate field and must not be substituted for access.
+- If the People search says complete=false, do not proceed with a write. Fix the missing read permissions/scopes/API pagination and repeat the search.
+
+### Prepare and execute an access grant
+
+1. Call POST /api/v1/people/ninjaone/end-user-device-access/requests with end_user_id, the exact end_user_email returned by People search, unique device_ids, and acknowledge_cross_organization=false initially.
+2. If the user/device organizations differ, the API returns a conflict requiring explicit acknowledgement. Review the returned organization IDs and resubmit with acknowledgement only when cross-organization access is intended.
+3. Review the prepared approval summary. It includes end-user name/email/ID, each target device name/ID/DNS name/organization ID, and IDs already accessible that were omitted. Preparation creates a pending approval; it does not submit the PATCH.
+4. A separate approver with it-admin, security-admin or platform-owner approves/rejects using the existing automation approvals API. The requester cannot approve their own request.
+5. Execute POST /api/v1/people/ninjaone/end-user-device-access/execute with the exact end-user ID/email, target IDs, cross-org acknowledgement and the returned approval/action/idempotency IDs. The service rereads the target end-user and devices before submission.
+6. The fixed transport permits only PATCH /v2/user/end-user/{id}/device-access with addDeviceIds. A PATCH acknowledgement is not proof of access completion; a dedicated end-user readback must confirm every approved ID in accessibleDeviceIds.
+7. If the request returns an unknown/verification failure, do not retry. First reread the end-user accessible-device list and reconcile which IDs were applied. The operation is never_retry.
+
+### Important limitations
+
+- This workflow changes end-user accessible-device access only. It does not grant technician access, modify assignedDeviceIds, add users to roles, or offer a generic arbitrary PATCH endpoint.
+- At most 100 new IDs (or the smaller current OpenAPI maxItems) are included in one approval. Split larger sets into separately approved batches.
+- The APIs are available in Phase 17; a dedicated React access workspace and AG-UI event cards are Phase 18.
