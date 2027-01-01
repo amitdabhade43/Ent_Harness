@@ -128,7 +128,7 @@ class ExecutionCoordinator:
                 "completion_confirmed": False,
                 "output_available": False,
                 "exit_code": None,
-                "message": "NinjaOne accepted the script request. Completion requires independent activity readback; stdout and a numeric exit code are not exposed by the documented activity response.",
+                "message": "Execution completion is not available from this acknowledgement and requires independent NinjaOne activity readback. Stdout and a numeric exit code are not exposed by the documented activity response.",
             }
             await self._executions.complete(
                 execution_id=execution.execution_id,
