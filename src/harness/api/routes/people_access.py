@@ -12,11 +12,8 @@ from harness.execution.coordinator import ExecutionCoordinator
 from harness.execution.repository import ExecutionAlreadyStarted, IdempotencyConflict
 from harness.integrations.ninjaone.people_access import (
     AccessAlreadyGranted,
-    AccessibleDeviceListUnavailable,
     CrossOrganizationAcknowledgementRequired,
-    EndUserRequired,
     PeopleAccessError,
-    PeopleIdentityNotFound,
     PeopleInventoryIncomplete,
     PeopleOperationUnavailable,
     NinjaOnePeopleAccessService,
@@ -244,7 +241,7 @@ async def execute_approved_end_user_device_access(
             idempotency_key=body.idempotency_key,
             approval_id=body.approval_id,
         )
-    except (ApprovalNotFound, ) as exc:
+    except ApprovalNotFound as exc:
         raise HTTPException(status_code=404, detail="Approved access request was not found.") from exc
     except (
         ApprovalMismatch, ApprovalExpired, ExecutionAlreadyStarted, IdempotencyConflict,
