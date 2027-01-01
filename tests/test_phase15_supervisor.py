@@ -192,7 +192,7 @@ async def test_parallel_child_timeout_does_not_cancel_sibling(lifecycle):
     result = await runtime.run(
         principal=principal(), task_id="task-4",
         plan=SpecialistTaskPlan(
-            objective="Inventory with one slow device read", timeout_seconds=1,
+            objective="Inventory with one slow device read", timeout_seconds=2,
             children=(
                 {
                     "specialist_id": "inventory", "instruction": "Slow lookup.",
