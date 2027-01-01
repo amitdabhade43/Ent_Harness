@@ -108,6 +108,8 @@ The repository work is delivered in cumulative, reviewable branches:
 | 10 | [phase-10-llm-runtime-and-policy-wiring](https://github.com/amitdabhade43/Ent_Harness/tree/phase-10-llm-runtime-and-policy-wiring) | Local/hosted chat inference adapters, active tenant model selection, secured intent interpretation, uncached runtime policy/tool configuration loading |
 | 11 | [phase-11-ninjaone-api-mcp-and-technician-oauth](https://github.com/amitdabhade43/Ent_Harness/tree/phase-11-ninjaone-api-mcp-and-technician-oauth) | Fixed-origin NinjaOne read API set, M2M and per-session PKCE technician OAuth, encrypted token storage, protected Streamable HTTP MCP tools and disabled-by-default reviewed tool catalogue |
 | 12 | [phase-12-approved-automation-and-genui](https://github.com/amitdabhade43/Ent_Harness/tree/phase-12-approved-automation-and-genui) | Disabled-by-default high-risk NinjaOne library-script submission, technician delegated OAuth, exact-action four-eyes approval, device-specific script/run-as revalidation, accepted-vs-completed outcome and React technician/approver workspace |
+| 13 | Deferred | Context engineering and runtime budgets intentionally postponed; no Phase 13 branch is created in this workstream |
+| 14 | [phase-14-skills-and-persistent-specialist-workspace](https://github.com/amitdabhade43/Ent_Harness/tree/phase-14-skills-and-persistent-specialist-workspace) | Tenant-managed Markdown skills with version history, selective specialist skill loading, persistent task artifacts and structured continuation summaries |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -447,6 +449,31 @@ Verified on commit [`8da233b`](https://github.com/amitdabhade43/Ent_Harness/comm
 
 CI uses mocked NinjaOne HTTP responses; live delegated consent, vendor-side permissions and a non-production device submission remain deployment acceptance tasks.
 
+
+## 8D. Phase 14 — Specialist skills and persistent task workspace
+
+Phase 14 adds tenant-scoped Markdown skills and a persistent task workspace.
+
+- Platform Owners manage skill documents through PUT /api/v1/workspace/skills/{skill_id}. Every update increments a version and records a SHA-256 checksum and immutable content-version row.
+- Skills are linked to one of the eight registered specialists. The resolver requires explicit skill IDs, limits a bundle to eight documents, enforces a 32 KiB per-skill limit, and returns authority=guidance_only.
+- Skills are prompt/context guidance only. They cannot grant tools, permissions, resource scopes, approvals, or execution rights. The ToolGateway remains the only connector path.
+- Task artifacts are tenant/task scoped and owner-bound. Supported kinds are plan, evidence, note, result and reference. Relative POSIX paths are validated; traversal and control-plane namespaces are rejected; content is bounded and credential-like material is redacted before storage.
+- Structured context summaries preserve objective, confirmed entities, completed steps, evidence references, pending questions, approval status and continuation notes. There is no field for hidden reasoning or chain-of-thought.
+- The workspace is not an approval, audit, execution or connector-evidence authority. References to those records remain pointers; their source systems remain authoritative.
+
+### Phase 14 APIs
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | /api/v1/workspace/skills | Discover enabled tenant skills, optionally by specialist |
+| PUT | /api/v1/workspace/skills/{skill_id} | Platform Owner creates/updates a versioned Markdown skill |
+| POST | /api/v1/workspace/skills/resolve | Resolve an explicit, bounded skill selection |
+| GET/PUT | /api/v1/workspace/tasks/{task_id}/artifacts/{path} | Read or write an owner-bound task artifact |
+| GET | /api/v1/workspace/tasks/{task_id}/artifacts | List task artifact metadata |
+| GET/PUT | /api/v1/workspace/tasks/{task_id}/context-summary | Read or update compact continuation state |
+
+Migration 0004_specialist_workspace adds tenant skills, immutable skill versions, task artifacts and context summaries. Run alembic upgrade head before using these endpoints. Skills are stored in the tenant database; skills/README.md documents the format and guardrails.
+
 ## 9. Local development
 
 ### Backend
@@ -505,6 +532,8 @@ Frontend production build:
 
 - 0001_enterprise_governance: approvals, execution records, audit chain and compliance tables.
 - 0002_admin_control_plane: tenant users, roles, permission assignments, resource scopes, tools, specialists, integrations, policies, model providers and settings.
+- 0003_ninjaone_oauth: one-time technician OAuth state and encrypted per-browser-session delegated credentials.
+- 0004_specialist_workspace: tenant-managed Markdown skills and version history, owner-bound task artifacts and structured continuation summaries.
 - The first tenant admin API request seeds baseline local roles and disabled specialist profiles. Seeding is idempotent.
 - create_schema() exists for tests/development only. Production and shared environments must use Alembic migrations.
 - Administrative records are tenant-scoped. Production deployments must also enforce database-level access controls and backup/restore procedures.
@@ -513,7 +542,7 @@ Frontend production build:
 
 GitHub Actions runs backend installation, Ruff, pytest/coverage, Alembic migration validation, pip-audit and the frontend production build.
 
-The Phase 9 baseline passed with 41 backend tests and 84% reported coverage. Phase 9A's verified run passed with 49 backend tests, 77% total coverage, Ruff lint, Alembic migration validation, pip-audit and the React/TypeScript production build. See the [Phase 9A GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52943242372). The verified Phase 9A branch head for that run is `4a3d34eb15220ffe390bac142f9567e964506aa6`. Phase 11 passed with 65 backend tests, 74% total backend coverage, Ruff lint, Alembic migration validation through 0003_ninjaone_oauth, pip-audit and the React/TypeScript production build. See the [Phase 11 GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52952892666) at commit `5904ba6a560c63c13cf8568ad0606d1d201bff0e`. Phase 10 passed with 60 backend tests, 76% total backend coverage, Ruff lint, Alembic migration validation, pip-audit and the React/TypeScript production build. See the [Phase 10 GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52947341434) at commit `110424aeac514abf2e457f1443b95e6aadcf54ec`.
+Phase 14 adds database migration 0004 after 0003; its CI result is recorded in docs/releases/phase-14.md. The Phase 9 baseline passed with 41 backend tests and 84% reported coverage. Phase 9A's verified run passed with 49 backend tests, 77% total coverage, Ruff lint, Alembic migration validation, pip-audit and the React/TypeScript production build. See the [Phase 9A GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52943242372). The verified Phase 9A branch head for that run is `4a3d34eb15220ffe390bac142f9567e964506aa6`. Phase 11 passed with 65 backend tests, 74% total backend coverage, Ruff lint, Alembic migration validation through 0003_ninjaone_oauth, pip-audit and the React/TypeScript production build. See the [Phase 11 GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52952892666) at commit `5904ba6a560c63c13cf8568ad0606d1d201bff0e`. Phase 10 passed with 60 backend tests, 76% total backend coverage, Ruff lint, Alembic migration validation, pip-audit and the React/TypeScript production build. See the [Phase 10 GitHub Actions run](https://github.com/amitdabhade43/Ent_Harness/actions/runs/52947341434) at commit `110424aeac514abf2e457f1443b95e6aadcf54ec`.
 
 Branches are cumulative. Keep main unchanged until code review and explicit merge approval. Do not force-push phase history. A green CI run is necessary but does not prove production readiness.
 
