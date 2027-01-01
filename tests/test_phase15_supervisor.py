@@ -59,7 +59,7 @@ class SlowGateway(FakeGateway):
     async def invoke(self, **kwargs):
         payload = kwargs.get("payload", {})
         if payload.get("device_id") == 1:
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(1.08)
         return await super().invoke(**kwargs)
 
 
@@ -222,7 +222,7 @@ async def test_child_timeout_is_recorded_and_sibling_continues(lifecycle):
     result = await runtime.run(
         principal=principal(), task_id="task-5",
         plan=SpecialistTaskPlan(
-            objective="Bound the child runtime", timeout_seconds=0.02,
+            objective="Bound the child runtime", timeout_seconds=1,
             children=(
                 {
                     "specialist_id": "inventory", "instruction": "Slow lookup.",
