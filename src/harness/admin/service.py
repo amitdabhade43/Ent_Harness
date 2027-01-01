@@ -51,6 +51,7 @@ PERMISSION_CATALOG: tuple[dict[str, str], ...] = (
     {"permission_id": "access:revoke", "category": "Access", "description": "Initiate an access revocation workflow."},
     {"permission_id": "automation:script:list", "category": "Automation", "description": "List approved script-library items."},
     {"permission_id": "automation:script:run", "category": "Automation", "description": "Run an approved library script with required controls."},
+    {"permission_id": "automation:activity:read", "category": "Automation", "description": "Read device activity evidence for approved automation runs."},
     {"permission_id": "ticket:read", "category": "Ticketing", "description": "Read ITSM ticket records."},
     {"permission_id": "ticket:write", "category": "Ticketing", "description": "Create or update an ITSM ticket."},
     {"permission_id": "policy:read", "category": "Governance", "description": "Read policy evaluation and configuration."},
@@ -351,6 +352,12 @@ class AdminControlPlane:
                 seed_tools = [
                     item for item in NINJAONE_DEFAULT_TOOL_CATALOG
                     if item["tool_id"] in {
+                        "ninjaone.devices.list",
+                        "ninjaone.device.get",
+                        "ninjaone.organizations.list",
+                        "ninjaone.automation.scripts.list",
+                        "ninjaone.device.scripting_options",
+                        "ninjaone.device.activities",
                         "ninjaone.automation.script.run",
                         "ninjaone.end_user.device_access.add",
                     }
@@ -361,7 +368,8 @@ class AdminControlPlane:
                             "tenant_id": self.tenant_id,
                             "tool_id": seed_tool["tool_id"],
                         }
-                        if await session.get(AdminToolRow, tool_key) is None:
+                        existing_tool = await session.get(AdminToolRow, tool_key)
+                        if existing_tool is None:
                             seeded_tool = AdminToolRow(
                                 tenant_id=self.tenant_id,
                                 **seed_tool,
@@ -377,6 +385,24 @@ class AdminControlPlane:
                                 resource_id=seeded_tool.tool_id,
                                 changed_fields=sorted(seed_tool),
                             )
+                        elif seed_tool["tool_id"] == "ninjaone.automation.script.run":
+                            # Add the new typed parameter envelope without re-enabling
+                            # or otherwise widening an existing tenant tool.
+                            schema = dict(existing_tool.input_schema or {})
+                            properties = dict(schema.get("properties", {}))
+                            if "parameters" not in properties:
+                                properties["parameters"] = seed_tool["input_schema"]["properties"]["parameters"]
+                                schema["properties"] = properties
+                                schema["additionalProperties"] = False
+                                existing_tool.input_schema = schema
+                                existing_tool.updated_at_epoch = now
+                                _append_audit(
+                                    session, self._principal,
+                                    event_type="admin.tool.schema_updated",
+                                    resource_type="tool",
+                                    resource_id=existing_tool.tool_id,
+                                    changed_fields=["input_schema"],
+                                )
             await _flush_pending_audit(session)
             await session.flush()
 

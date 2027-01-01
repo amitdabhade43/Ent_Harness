@@ -551,3 +551,48 @@ class AgentTaskEventRow(Base):
     event_type: Mapped[str] = mapped_column(String(48), nullable=False)
     occurred_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class AutomationScriptBatchRow(Base):
+    __tablename__ = "automation_script_batches"
+    __table_args__ = (
+        Index("ix_automation_batches_tenant_owner", "tenant_id", "owner_principal_id"),
+    )
+
+    batch_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    owner_principal_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    script_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    script_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    parameters_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    task_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending_approval")
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AutomationScriptBatchItemRow(Base):
+    __tablename__ = "automation_script_batch_items"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "batch_id", "device_id", name="uq_automation_batch_device"),
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_automation_batch_idempotency"),
+        Index("ix_automation_batch_items_tenant_batch", "tenant_id", "batch_id"),
+        Index("ix_automation_batch_items_execution", "tenant_id", "execution_id"),
+    )
+
+    item_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    device_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    run_as: Mapped[str] = mapped_column(String(256), nullable=False)
+    approval_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    action_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    execution_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending_approval")
+    activity_result: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verification_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stdout_available: Mapped[bool] = mapped_column(nullable=False, default=False)
+    created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)

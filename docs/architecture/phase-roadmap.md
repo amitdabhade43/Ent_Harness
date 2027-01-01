@@ -24,7 +24,7 @@ Branches are cumulative and must be created in this order. Each phase branch con
 | 16 | phase-16-dynamic-ninjaone-openapi-discovery | Import and normalize NinjaOne OpenAPI catalogues, search operations/schemas/fields, pagination and typed discovery; only explicitly reviewed operation bindings become executable | Discovery never executes arbitrary URLs/methods; fixed origins, reviewed operation catalogue, schema validation, current policy and approval checks pass |
 | 17 | phase-17-enterprise-people-and-access-workflows | End-user identity search and ambiguity handling, accessible-device lookup, access request planning, approval and external readback/reconciliation | Ambiguous identities block writes; only authorized principals can request; exact-target approval and independent readback tests pass |
 | 18 | phase-18-agui-event-stream-and-generative-ui | AG-UI-compatible task/specialist/tool/approval events, evidence-bound tables/cards, performance cards and execution workspace surfaces | Event ordering, replay/resume, tenant isolation, output escaping, evidence provenance and UI build/tests pass |
-| 19 | phase-19-automation-lifecycle-and-verification | Approved script parameter contracts, bounded multi-device scheduling, external run-status/output retrieval, exit-code capture and reconciliation | Script text remains library-only; per-device approval/authorization is enforced; accepted is distinct from completed; retries and unknown outcomes are safe |
+| 19 | phase-19-automation-lifecycle-and-verification | Bounded NinjaOne parameter-string validation, independently approved per-device batches (maximum 10), persistent batch ownership, and NinjaOne SCRIPTING activity reconciliation | Only reviewed SCRIPT library entries are executable; each device has a distinct exact-action approval; ambiguous/unknown submission outcomes are never retried or reported complete; stdout/exit code are reported only when the vendor exposes them |
 
 ## Branch discipline
 
@@ -130,3 +130,14 @@ Execution Studio is added to the React Operations navigation and is visible to t
 The /start endpoint uses FastAPI BackgroundTasks. Event records persist across API restarts, but a queued execution is not a durable distributed job; process termination can interrupt work. A durable queue/worker and multi-worker dispatch coordination remain future hardening.
 
 Phase 18 CI run 53093077110 passed with 114 backend tests, 72% coverage, Ruff, Alembic through migration 0007, dependency audit and frontend production build.
+
+
+## Phase 19 implementation notes
+
+Batch requests are bounded to ten unique devices and use one exact Automation Library script for the whole batch; each device may retain its own server-issued run-as option. The global Automation Library list and device scripting-options are re-fetched to prove the selected item is a runnable `SCRIPT` on each target. NinjaOne documents the script-run `parameters` field as one string, not a typed name/value contract. The harness preserves the exact caller string, enforces the vendor-forbidden characters and a 2,048-character application bound, and does not invent a name=value serializer. Batch persistence stores a hash rather than the parameter string.
+
+Every target receives a separate approval, action ID and idempotency key bound to that device, script, run-as option and exact parameter string. The owner-scoped batch tables persist status and execution references without persisting parameter values. Execution re-fetches the current library metadata and compares the parameter-string hash before consuming the exact approval. A batch executes sequentially, with a hard maximum of ten devices; it is not a durable distributed queue.
+
+The script connector records a pre-submit device activity cursor and timestamp. If a script POST times out or a server response makes its outcome uncertain, the execution stores the cursor and is marked unknown; it must be reconciled, not resubmitted. Reconciliation reads the reviewed per-device activity endpoint and advances only on exactly one new, post-submit `SCRIPTING` activity matching the exact device and script name. Missing, old, truncated or ambiguous evidence cannot mark a run complete.
+
+The official NinjaOne device-activity schema exposes status/result metadata (including activity ID, type, timestamp, status code and result), but does not define a standard stdout or numeric exit-code field. The harness consequently reports `stdout_available: false` and `exit_code: null`. The activity tool is disabled by default and needs explicit tenant enablement and `automation:activity:read` grants. The current workflow does not provide a durable background queue or live tenant acceptance.

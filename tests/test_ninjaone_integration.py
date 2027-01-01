@@ -314,8 +314,13 @@ async def test_ninjaone_integration_creation_seeds_disabled_reviewed_read_tool_c
         row for row in tools
         if row.tool_id not in {script_tool.tool_id, access_tool.tool_id}
     ]
-    assert len(read_tools) == 5
+    assert len(read_tools) == 6
     assert all(row.risk == "read" for row in read_tools)
+    activity_tool = next(row for row in read_tools if row.tool_id == "ninjaone.device.activities")
+    assert activity_tool.permission == "automation:activity:read"
+    assert activity_tool.enabled is False
+    assert activity_tool.resource_scope_required is True
+    assert activity_tool.resource_ref_field == "device_id"
     assert access_tool.risk == "high"
     assert access_tool.permission == "access:grant"
     assert access_tool.enabled is False
@@ -323,6 +328,7 @@ async def test_ninjaone_integration_creation_seeds_disabled_reviewed_read_tool_c
     assert access_tool.resource_ref_field == "end_user_id"
     assert access_tool.idempotency == "never_retry"
     assert script_tool.operation_id == "automation.script.run"
+    assert "parameters" in script_tool.input_schema["properties"]
     assert script_tool.risk == "high"
     assert script_tool.permission == "automation:script:run"
     assert script_tool.verification_tool_id is None

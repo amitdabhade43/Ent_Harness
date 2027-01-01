@@ -134,8 +134,65 @@ class SQLAlchemyExecutionRepository:
                 )
                 await _flush_pending_audit(session)
 
+    async def get_for_tenant(
+        self, tenant_id: str, execution_id: str
+    ) -> ExecutionSnapshot | None:
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(ExecutionRow).where(
+                    ExecutionRow.tenant_id == tenant_id,
+                    ExecutionRow.execution_id == execution_id,
+                )
+            )
+            return _snapshot(row) if row else None
+
+    async def record_activity_status(
+        self,
+        *,
+        tenant_id: str,
+        execution_id: str,
+        status: str,
+        evidence: dict,
+        audit_principal: PrincipalContext,
+        now_epoch: int | None = None,
+    ) -> ExecutionSnapshot:
+        if status not in {"running", "completed", "failed"}:
+            raise ValueError("Activity reconciliation status is invalid.")
+        now = now_epoch if now_epoch is not None else int(time.time())
+        async with self._sessions() as session, session.begin():
+            row = await session.scalar(
+                select(ExecutionRow).where(
+                    ExecutionRow.tenant_id == tenant_id,
+                    ExecutionRow.execution_id == execution_id,
+                ).with_for_update()
+            )
+            if row is None:
+                raise LookupError("Execution was not found in this tenant.")
+            if row.status not in {"accepted", "running", "unknown"}:
+                return _snapshot(row)
+            if row.status == status:
+                return _snapshot(row)
+            row.status = status
+            result = dict(row.result_json or {})
+            result["activity_reconciliation"] = evidence
+            row.result_json = result
+            if status == "completed":
+                row.failure_reason = None
+            row.updated_at_epoch = now
+            _append_audit(
+                session, audit_principal,
+                event_type="automation.script.activity_reconciled",
+                resource_type="execution",
+                resource_id=execution_id,
+                changed_fields=["status", "activity_reconciliation"],
+            )
+            await _flush_pending_audit(session)
+            await session.flush()
+            return _snapshot(row)
+
     async def mark_unknown(
         self, *, execution_id: str, reason: str, status: str = "unknown",
+        result: dict | None = None,
         now_epoch: int | None = None,
         audit_principal: PrincipalContext | None = None,
     ) -> None:
@@ -147,6 +204,8 @@ class SQLAlchemyExecutionRepository:
             if row.status == "running":
                 row.status = status
                 row.failure_reason = reason[:4000]
+                if result is not None:
+                    row.result_json = result
                 row.updated_at_epoch = now
                 if audit_principal is not None:
                     _append_audit(

@@ -48,7 +48,9 @@ class ExecutionCoordinator:
         if (
             principal.principal_type != "technician"
             or not principal.session_id
-            or set(payload) != {"device_id", "script_id", "run_as"}
+            or set(payload) - {"device_id", "script_id", "run_as", "parameters"}
+            or not {"device_id", "script_id", "run_as"}.issubset(payload)
+            or ("parameters" in payload and not isinstance(payload["parameters"], str))
             or not idempotency_key
             or not approval_id
         ):
@@ -117,10 +119,16 @@ class ExecutionCoordinator:
             submission = outcome.get("result", {})
             if not isinstance(submission, dict) or submission.get("accepted") is not True:
                 raise RuntimeError("NinjaOne did not acknowledge script submission.")
+            outcome["execution"] = {
+                "execution_id": execution.execution_id,
+                "status": "accepted",
+            }
             outcome["submission"] = {
                 "status": "accepted",
                 "completion_confirmed": False,
-                "message": "NinjaOne accepted the script request; execution completion and output are not available from this acknowledgement.",
+                "output_available": False,
+                "exit_code": None,
+                "message": "NinjaOne accepted the script request. Completion requires independent activity readback; stdout and a numeric exit code are not exposed by the documented activity response.",
             }
             await self._executions.complete(
                 execution_id=execution.execution_id,
@@ -131,12 +139,29 @@ class ExecutionCoordinator:
             )
             return outcome
         except Exception as exc:
+            activity_tracking = getattr(exc, "activity_tracking", None)
+            unknown_result = None
+            if isinstance(activity_tracking, dict):
+                unknown_result = {
+                    "result": {"activity_tracking": activity_tracking},
+                    "execution": {"execution_id": execution.execution_id, "status": "unknown"},
+                    "submission": {
+                        "status": "unknown",
+                        "completion_confirmed": False,
+                        "output_available": False,
+                        "exit_code": None,
+                        "message": "The submission outcome is unknown. Reconcile the captured NinjaOne activity cursor before taking further action.",
+                    },
+                }
             await self._executions.mark_unknown(
                 execution_id=execution.execution_id,
                 reason=f"{type(exc).__name__}: {exc}",
                 status="unknown",
+                result=unknown_result,
                 audit_principal=resolved,
             )
+            if unknown_result is not None:
+                return unknown_result
             raise
 
     async def execute(

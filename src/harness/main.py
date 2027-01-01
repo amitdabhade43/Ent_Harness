@@ -141,6 +141,7 @@ def create_app(
     application.state.ninjaone_tool_gateway = None
     application.state.automation_approvals = None
     application.state.automation_approval_repository = None
+    application.state.automation_execution_repository = None
     application.state.automation_execution_coordinator = None
     application.state.specialist_supervisor = None
     application.state.ninjaone_people_access = None
@@ -205,10 +206,11 @@ def create_app(
             "ninjaone.end_user.device_access.add",
             NinjaOneDeviceAccessVerifier(application.state.ninjaone_people_access),
         )
+        application.state.automation_execution_repository = SQLAlchemyExecutionRepository(configured_sessions)
         application.state.automation_execution_coordinator = ExecutionCoordinator(
             gateway=application.state.ninjaone_tool_gateway,
             approvals=application.state.automation_approvals,
-            executions=SQLAlchemyExecutionRepository(configured_sessions),
+            executions=application.state.automation_execution_repository,
             verifiers=verification_registry,
         )
         from harness.specialists.supervisor import BoundedSpecialistSupervisor, DatabaseSpecialistLifecycleStore

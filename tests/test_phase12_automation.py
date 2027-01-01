@@ -12,7 +12,11 @@ from harness.execution.coordinator import ExecutionCoordinator
 from harness.execution.repository import IdempotencyConflict, SQLAlchemyExecutionRepository
 from harness.execution.verification import VerificationRegistry
 from harness.integrations.base import ConnectorExecutionContext, ConnectorRegistry
-from harness.integrations.ninjaone.adapter import NinjaOneConnector, normalize_run_as_options
+from harness.integrations.ninjaone.adapter import (
+    NinjaOneConnector,
+    NinjaOneSubmissionUnknown,
+    normalize_run_as_options,
+)
 from harness.integrations.ninjaone.transport import NinjaOneHTTPError, NinjaOneHTTPTransport
 from harness.persistence.models import AdminIntegrationRow, AuditEventRow, Base
 from harness.security.authorization import AuthorizationGateway
@@ -214,6 +218,15 @@ class RecordingTransport:
         self.calls.append((method, path, payload))
         if path.endswith("/scripting/options"):
             return self.options
+        if path == "/v2/automation/scripts":
+            return {"items": [{
+                "id": 202,
+                "name": "Approved Library Script",
+                "scriptParameters": [],
+                "scriptVariables": [],
+            }]}
+        if path.endswith("/activities"):
+            return {"lastNodeActivityId": 50, "activities": []}
         return {
             "accepted": True,
             "http_status": 204,
@@ -250,12 +263,98 @@ async def test_adapter_reloads_device_options_and_posts_only_exact_script_envelo
     assert result["accepted"] is True
     assert transport.calls == [
         ("GET", "/v2/device/101/scripting/options", {}),
+        ("GET", "/v2/automation/scripts", {}),
+        ("GET", "/v2/device/101/activities", {"pageSize": 200}),
         ("POST", "/v2/device/101/script/run", {
             "type": "SCRIPT", "id": 202, "runAs": "SYSTEM",
         }),
     ]
+    assert result["activity_tracking"]["activity_cursor"] == 50
+    assert result["activity_tracking"]["script_name"] == "Approved Library Script"
     labels = normalize_run_as_options(options)
     assert {"value": "credential-44", "label": "Preferred Windows Local Admin"} in labels
+
+
+class FailingSubmissionTransport(RecordingTransport):
+    async def request(self, method, path, payload, context):
+        if method == "POST":
+            self.calls.append((method, path, payload))
+            raise TimeoutError("simulated lost response")
+        return await super().request(method, path, payload, context)
+
+
+class ParameterRecordingTransport(RecordingTransport):
+    async def request(self, method, path, payload, context):
+        if path == "/v2/automation/scripts":
+            return {"items": [{
+                "id": 202,
+                "name": "Approved Library Script",
+                "scriptParameters": ["saved preset one"],
+                "scriptVariables": [],
+            }]}
+        return await super().request(method, path, payload, context)
+
+
+@pytest.mark.asyncio
+async def test_adapter_sends_a_bounded_ninjaone_parameter_string_without_rewriting_it():
+    options = {
+        "scripts": [{"type": "SCRIPT", "id": 202, "name": "Approved Library Script"}],
+        "credentials": {"roles": ["SYSTEM"], "credentials": []},
+    }
+    transport = ParameterRecordingTransport(options)
+    connector = NinjaOneConnector(transport)
+    context = ConnectorExecutionContext(
+        principal=technician(),
+        trace_id="trace-parameters",
+        action_id="action-parameters",
+        integration_id="ninjaone",
+    )
+    supplied = '"Peter Smith" Pa5sW0rd'
+    result = await connector.invoke(
+        "automation.script.run",
+        {
+            "device_id": 101,
+            "script_id": 202,
+            "run_as": "SYSTEM",
+            "parameters": supplied,
+        },
+        context,
+    )
+    assert result["activity_tracking"]["parameters_supplied"] is True
+    assert transport.calls[-1] == (
+        "POST",
+        "/v2/device/101/script/run",
+        {
+            "type": "SCRIPT",
+            "id": 202,
+            "runAs": "SYSTEM",
+            "parameters": supplied,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_unknown_script_post_retains_activity_cursor_for_later_reconciliation():
+    options = {
+        "scripts": [{"type": "SCRIPT", "id": 202, "name": "Approved Library Script"}],
+        "credentials": {"roles": ["SYSTEM"], "credentials": []},
+    }
+    transport = FailingSubmissionTransport(options)
+    connector = NinjaOneConnector(transport)
+    context = ConnectorExecutionContext(
+        principal=technician(),
+        trace_id="trace-unknown",
+        action_id="action-unknown",
+        integration_id="ninjaone",
+    )
+    with pytest.raises(NinjaOneSubmissionUnknown) as raised:
+        await connector.invoke(
+            "automation.script.run",
+            {"device_id": 101, "script_id": 202, "run_as": "SYSTEM"},
+            context,
+        )
+    assert raised.value.activity_tracking["activity_cursor"] == 50
+    assert raised.value.activity_tracking["script_name"] == "Approved Library Script"
 
 
 @pytest.mark.asyncio

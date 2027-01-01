@@ -4,7 +4,7 @@ A vendor-neutral, policy-controlled enterprise IT operations platform. The harne
 
 The first implementation integration is NinjaOne. Microsoft Graph and ServiceNow adapter foundations are also present. The platform is designed to expand through shared connector and tool contracts rather than vendor-specific logic inside specialists.
 
-> **Current development branch:** phase-12-approved-automation-and-genui  
+> **Current development branch:** phase-19-automation-lifecycle-and-verification  
 > **Default branch:** main (kept unchanged; phase branches have not been merged)  
 > **Maturity:** development foundation; not yet production-ready.
 
@@ -114,6 +114,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 16 | [phase-16-dynamic-ninjaone-openapi-discovery](https://github.com/amitdabhade43/Ent_Harness/tree/phase-16-dynamic-ninjaone-openapi-discovery) | Tenant-versioned NinjaOne OpenAPI ingestion, operation and nested-field search, schema inspection, reviewed disabled GET-only bindings and fixed-origin dynamic transport |
 | 17 | [phase-17-enterprise-people-and-access-workflows](https://github.com/amitdabhade43/Ent_Harness/tree/phase-17-enterprise-people-and-access-workflows) | Exact People identity resolution, end-user accessible-device reads, and approval-gated delegated device-access grants with independent readback |
 | 18 | [phase-18-agui-event-stream-and-generative-ui](https://github.com/amitdabhade43/Ent_Harness/tree/phase-18-agui-event-stream-and-generative-ui) | Persistent AG-UI task events, replayable SSE, bounded evidence/performance cards, approval activity and technician Execution Studio |
+| 19 | [phase-19-automation-lifecycle-and-verification](https://github.com/amitdabhade43/Ent_Harness/tree/phase-19-automation-lifecycle-and-verification) | Typed Automation Library parameter validation, separately approved per-device batches (maximum 10), persisted batch ownership, and NinjaOne SCRIPTING activity reconciliation |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -690,3 +691,10 @@ Final implementation head: [fe123ec](https://github.com/amitdabhade43/Ent_Harnes
 ### Phase 18 CI verification
 
 Final implementation head: [a51c0df](https://github.com/amitdabhade43/Ent_Harness/commit/a51c0df78b71ba4d1aba633a22afe303e31f79a4). [GitHub Actions run 53093077110](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53093077110) passed both backend and frontend jobs: **114 backend tests**, **72% total coverage**, Ruff, Alembic through migration 0007, pip-audit with no known vulnerabilities, and the React/TypeScript production build.
+
+
+### Phase 19 implementation status
+
+Phase 19 adds bounded sequential batch execution (up to ten devices), an independent exact-action approval and idempotency key per device, bounded NinjaOne parameter-string validation, persisted batch ownership, and conservative NinjaOne activity reconciliation. The activity reader is disabled until a Platform Owner enables the reviewed read tool and assigns its permission.
+
+NinjaOne documents the script-run parameter as one string, not a generic typed name/value object. The harness preserves that exact string, enforces the documented forbidden characters and a 2,048-character application bound, and binds it to each approval; it does not invent name=value serialization. The public device-activity response exposes status/result metadata, not a standard script-output/exit-code field. Batch dispatch is synchronous, not a durable queue. Phase 19 CI and live-tenant validation remain pending; this branch is not production-ready.

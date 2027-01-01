@@ -11,9 +11,9 @@ type BatchItem = {
 type Batch = { batch_id: string; script_id: number; script_name: string; status: string; items: BatchItem[] };
 
 export default function ScriptBatchWorkspace({ apiBase, accessToken }: Props) {
-  const [scriptId, setScriptId] = useState("1");
-  const [targets, setTargets] = useState('[\n  {"device_id": 123, "run_as": "System"}\n]');
-  const [parameters, setParameters] = useState("{}");
+  const [scriptId, setScriptId] = useState("");
+  const [targets, setTargets] = useState("[]");
+  const [parameters, setParameters] = useState("");
   const [taskId, setTaskId] = useState("");
   const [batch, setBatch] = useState<Batch | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,11 +45,11 @@ export default function ScriptBatchWorkspace({ apiBase, accessToken }: Props) {
     setBusy(true);setError("");setNotice("");
     try{
       const targetRows=JSON.parse(targets) as unknown;
-      const parameterValues=JSON.parse(parameters) as unknown;
-      if(!Array.isArray(targetRows) || !parameterValues || typeof parameterValues!=="object" || Array.isArray(parameterValues))
-        throw new Error("Devices must be a JSON array and parameters must be a JSON object.");
+      if(!Array.isArray(targetRows))
+        throw new Error("Devices must be a JSON array.");
+      const parameterString=parameters.trim();
       const result=await api<Batch>("/api/v1/automation/ninjaone/script-batches/requests","POST",{
-        script_id:Number(scriptId),targets:targetRows,parameters:parameterValues,
+        script_id:Number(scriptId),targets:targetRows,parameters:parameterString || null,
         ...(taskId.trim()?{task_id:taskId.trim()}:{}),
       });
       setBatch(result);
@@ -62,10 +62,10 @@ export default function ScriptBatchWorkspace({ apiBase, accessToken }: Props) {
     if(!batch)return;
     setBusy(true);setError("");setNotice("");
     try{
-      const parameterValues=JSON.parse(parameters) as Record<string,string>;
+      const parameterString=parameters.trim();
       const result=await api<Record<string,unknown>>(
         "/api/v1/automation/ninjaone/script-batches/"+encodeURIComponent(batch.batch_id)+"/items/"+encodeURIComponent(item.item_id)+"/execute",
-        "POST",{approval_id:item.approval_id,action_id:item.action_id,idempotency_key:item.idempotency_key,parameters:parameterValues},
+        "POST",{approval_id:item.approval_id,action_id:item.action_id,idempotency_key:item.idempotency_key,parameters:parameterString || null},
       );
       setNotice("Device "+item.device_id+": "+String(result.status??"unknown")+". Submission acceptance is not completion.");
       await refresh();
@@ -92,10 +92,11 @@ export default function ScriptBatchWorkspace({ apiBase, accessToken }: Props) {
       <input value={scriptId} onChange={e=>setScriptId(e.target.value)} />
       <label>Devices and exact run-as options (JSON)</label>
       <textarea rows={4} value={targets} onChange={e=>setTargets(e.target.value)} />
-      <label>Declared script parameters (JSON object)</label>
-      <textarea rows={3} value={parameters} onChange={e=>setParameters(e.target.value)} />
-      <label>Optional AG-UI task ID</label>
-      <input value={taskId} onChange={e=>setTaskId(e.target.value)} placeholder="Attach batch lifecycle events to a task" />
+      <label>Optional NinjaOne parameter string</label>
+      <textarea rows={3} value={parameters} onChange={e=>setParameters(e.target.value)} placeholder='Leave blank for scripts without arguments' />
+      <small>NinjaOne accepts a string, not a typed name/value object. Use only the selected script’s expected arguments; do not include passwords or secrets. The API rejects &amp;, |, ;, $, &gt;, &lt; and !.</small>
+      <label>Optional existing task ID (reference only)</label>
+      <input value={taskId} onChange={e=>setTaskId(e.target.value)} placeholder="Store an existing task reference; this does not create a task" />
       <div className="admin-actions">
         <button disabled={busy} onClick={()=>void prepare()}>Prepare per-device approvals</button>
         <button disabled={busy||!batch} onClick={()=>void refresh()}>Refresh</button>
@@ -116,7 +117,9 @@ export default function ScriptBatchWorkspace({ apiBase, accessToken }: Props) {
           <p>Approval ID: <code>{item.approval_id}</code></p>
           <p>{item.verification_summary??"No activity reconciliation yet."}</p>
           <div className="admin-actions">
-            <button disabled={busy||!["pending_approval","approved"].includes(item.status)} onClick={()=>void execute(item)}>Submit after approval</button>
+            <button disabled={busy||item.status!=="approved"} onClick={()=>void execute(item)}>
+              {item.status==="approved"?"Submit once":item.status==="pending_approval"?"Waiting for approval":item.status==="unknown"?"Reconcile before retry":["accepted","running"].includes(item.status)?"Already submitted":item.status}
+            </button>
           </div>
           <small>Exit code: unavailable · Script stdout: unavailable from the documented Activities response.</small>
         </article>)}

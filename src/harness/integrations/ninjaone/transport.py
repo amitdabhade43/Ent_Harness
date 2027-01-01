@@ -69,7 +69,7 @@ class NinjaOneHTTPTransport:
             run_as = payload.get("runAs")
             script_id = payload.get("id")
             if (
-                set(payload) != {"type", "id", "runAs"}
+                set(payload) not in ({"type", "id", "runAs"}, {"type", "id", "runAs", "parameters"})
                 or payload.get("type") != "SCRIPT"
                 or isinstance(script_id, bool)
                 or not isinstance(script_id, int)
@@ -78,6 +78,15 @@ class NinjaOneHTTPTransport:
                 or not run_as.strip()
                 or len(run_as) > 256
                 or not run_as.isprintable()
+                or (
+                    "parameters" in payload
+                    and (
+                        not isinstance(payload["parameters"], str)
+                        or len(payload["parameters"]) > 2048
+                        or any(ord(char) < 32 or ord(char) == 127 for char in payload["parameters"])
+                        or any(char in payload["parameters"] for char in "&|;$><!")
+                    )
+                )
                 or context.principal.principal_type != "technician"
                 or not context.principal.session_id
             ):
@@ -165,11 +174,17 @@ class NinjaOneHTTPTransport:
                 ) from exc
             raise NinjaOneHTTPError("NinjaOne network request failed.") from exc
         if response.status_code == 429:
+            if normalized_method == "POST":
+                raise NinjaOneHTTPError("NinjaOne script submission was rate limited; the outcome may be unknown.")
             raise NinjaOneHTTPError("NinjaOne rate limit reached; inspect the vendor response before retrying.")
         if response.status_code in {401, 403}:
             raise NinjaOneHTTPError(f"NinjaOne rejected the integration identity (HTTP {response.status_code}).")
         if normalized_method == "POST":
             if not 200 <= response.status_code < 300:
+                if response.status_code >= 500:
+                    raise NinjaOneHTTPError(
+                        f"NinjaOne script submission returned HTTP {response.status_code}; the outcome may be unknown."
+                    )
                 raise NinjaOneHTTPError(f"NinjaOne rejected the script submission (HTTP {response.status_code}).")
             device_id = int(script_match.group(1)) if script_match else 0
             if response.status_code == 204 or not response.content:
@@ -231,7 +246,7 @@ class NinjaOneHTTPTransport:
 
 
 def _validated_query(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"after", "pageSize", "df", "of", "lang"}
+    allowed = {"after", "pageSize", "df", "of", "lang", "startTime"}
     if set(payload) - allowed:
         raise NinjaOneHTTPError("NinjaOne request contains an unsupported query field.")
     result: dict[str, Any] = {}
@@ -247,6 +262,9 @@ def _validated_query(payload: dict[str, Any]) -> dict[str, Any]:
         elif key in {"df", "of"}:
             if not isinstance(value, str) or len(value) > 512 or any(ord(char) < 32 for char in value):
                 raise NinjaOneHTTPError(f"NinjaOne query parameter '{key}' is invalid.")
+        elif key == "startTime":
+            if not isinstance(value, str) or len(value) > 64 or any(ord(char) < 32 for char in value):
+                raise NinjaOneHTTPError("NinjaOne activity startTime is invalid.")
         elif key == "lang":
             if not isinstance(value, str) or len(value) > 16 or any(not (char.isalnum() or char in "-_") for char in value):
                 raise NinjaOneHTTPError("NinjaOne language tag is invalid.")

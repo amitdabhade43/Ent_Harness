@@ -2,10 +2,17 @@
 
 from dataclasses import dataclass
 import re
+import time
 from typing import Any, Protocol
 from urllib.parse import quote
 
+from harness.automation.script_parameters import (
+    ScriptParameterError,
+    find_library_script,
+    validate_script_parameters,
+)
 from harness.integrations.base import ConnectorExecutionContext
+
 
 DEVICE_ACCESS_TOOL_ID = "ninjaone.end_user.device_access.add"
 
@@ -40,6 +47,12 @@ NINJAONE_READ_OPERATIONS: dict[str, NinjaOneOperationBinding] = {
         method="GET",
         path="/v2/device/{device_id}",
         path_fields=("device_id",),
+    ),
+    "device.activities": NinjaOneOperationBinding(
+        method="GET",
+        path="/v2/device/{device_id}/activities",
+        path_fields=("device_id",),
+        query_fields=(("page_size", "pageSize"), ("start_time", "startTime")),
     ),
     "organizations.list": NinjaOneOperationBinding(
         method="GET",
@@ -236,6 +249,40 @@ NINJAONE_DEFAULT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
         "enabled": False,
     },
     {
+        "tool_id": "ninjaone.device.activities",
+        "version": "1.0.0",
+        "description": "Read one device activity log to reconcile an approved library-script submission.",
+        "integration_id": "ninjaone",
+        "operation_id": "device.activities",
+        "risk": "read",
+        "permission": "automation:activity:read",
+        "input_schema": {
+            "type": "object",
+            "required": ["device_id"],
+            "properties": {
+                "device_id": {"type": "integer", "minimum": 1},
+                "page_size": {"type": "integer", "minimum": 10, "maximum": 1000},
+                "start_time": {"type": "string", "maxLength": 64},
+            },
+            "additionalProperties": False,
+        },
+        "output_schema": {
+            "type": "object",
+            "properties": {
+                "activities": {"type": "array", "items": {"type": "object"}},
+                "lastActivityId": {"type": "integer"},
+                "lastNodeActivityId": {"type": "integer"},
+            },
+            "additionalProperties": True,
+        },
+        "resource_scope_required": True,
+        "resource_ref_field": "device_id",
+        "idempotency": "safe",
+        "verification_tool_id": None,
+        "timeout_seconds": 30,
+        "enabled": False,
+    },
+    {
         "tool_id": "ninjaone.device.scripting_options",
         "version": "1.0.0",
         "description": "Read script/action availability and run-as credential options for one NinjaOne device.",
@@ -283,6 +330,7 @@ NINJAONE_DEFAULT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
                 "device_id": {"type": "integer", "minimum": 1},
                 "script_id": {"type": "integer", "minimum": 1},
                 "run_as": {"type": "string", "minLength": 1, "maxLength": 256},
+                "parameters": {"type": "string", "maxLength": 2048},
             },
             "additionalProperties": False,
         },
@@ -346,6 +394,16 @@ NINJAONE_DEFAULT_TOOL_CATALOG: tuple[dict[str, Any], ...] = (
         "enabled": False,
     },
 )
+
+
+class NinjaOneSubmissionUnknown(RuntimeError):
+    """A script POST may have reached NinjaOne and must not be retried."""
+
+    def __init__(self, activity_tracking: dict[str, Any]) -> None:
+        super().__init__(
+            "NinjaOne script submission has an unknown network outcome; reconcile device activity before retrying."
+        )
+        self.activity_tracking = activity_tracking
 
 
 class NinjaOneConnector:
@@ -415,8 +473,10 @@ class NinjaOneConnector:
                 "vendor_response": result.get("response", {}),
             }
         if operation_id == "automation.script.run":
-            if binding.method != "POST" or set(payload) != {"device_id", "script_id", "run_as"}:
-                raise ValueError("NinjaOne script runs accept only a device, a library script ID and a run-as option.")
+            if binding.method != "POST" or set(payload) - {"device_id", "script_id", "run_as", "parameters"} or not {
+                "device_id", "script_id", "run_as"
+            }.issubset(payload):
+                raise ValueError("NinjaOne script runs accept only a device, library script ID, run-as option and declared parameters.")
             device_id = payload["device_id"]
             script_id = payload["script_id"]
             run_as = payload["run_as"]
@@ -424,7 +484,7 @@ class NinjaOneConnector:
                 raise ValueError("NinjaOne device_id must be a positive integer.")
             if isinstance(script_id, bool) or not isinstance(script_id, int) or script_id <= 0:
                 raise ValueError("NinjaOne script_id must be a positive integer.")
-            if not isinstance(run_as, str) or not run_as.strip() or len(run_as) > 256:
+            if not isinstance(run_as, str) or not run_as.strip() or len(run_as) > 256 or not run_as.isprintable():
                 raise ValueError("NinjaOne run_as must be a non-empty server-issued option.")
             options_path = f"/v2/device/{device_id}/scripting/options"
             options = await self._transport.request("GET", options_path, {}, context)
@@ -432,13 +492,63 @@ class NinjaOneConnector:
             allowed_run_as = {item["value"] for item in normalize_run_as_options(options)}
             if run_as not in allowed_run_as:
                 raise ValueError("Selected run-as value is not available for this device.")
-            path = binding.path.replace("{device_id}", quote(str(device_id), safe=""))
-            return await self._transport.request(
-                "POST",
-                path,
-                {"type": "SCRIPT", "id": script_id, "runAs": run_as},
-                context,
+
+            # The global Automation Library catalogue provides the declared
+            # parameter/variable contract; device scripting-options separately
+            # proves that this exact SCRIPT is runnable on this target.
+            raw_catalogue = await self._transport.request("GET", "/v2/automation/scripts", {}, context)
+            raw_scripts = (
+                raw_catalogue if isinstance(raw_catalogue, list)
+                else raw_catalogue.get("items", []) if isinstance(raw_catalogue, dict)
+                else []
             )
+            typed_scripts = [
+                {**item, "type": "SCRIPT"}
+                for item in raw_scripts
+                if isinstance(item, dict)
+            ] if isinstance(raw_scripts, list) else []
+            script_definition = find_library_script(typed_scripts, script_id)
+            parameters = payload.get("parameters")
+            try:
+                _, _, parameter_string = validate_script_parameters(
+                    script_definition, parameters,
+                )
+            except ScriptParameterError as exc:
+                raise ValueError(str(exc)) from exc
+            parameters_supplied = bool(parameter_string)
+
+            activity_path = f"/v2/device/{device_id}/activities"
+            baseline = await self._transport.request("GET", activity_path, {"pageSize": 200}, context)
+            cursor = baseline.get("lastNodeActivityId") if isinstance(baseline, dict) else None
+            if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
+                cursor = None
+            submitted_at = int(time.time())
+            activity_tracking = {
+                "device_id": device_id,
+                "script_id": script_id,
+                "script_name": str(script_definition.get("name") or f"Library script {script_id}")[:200],
+                "activity_cursor": cursor,
+                "submitted_at_epoch": submitted_at,
+                "parameters_supplied": parameters_supplied,
+            }
+            vendor_payload = {"type": "SCRIPT", "id": script_id, "runAs": run_as}
+            if parameter_string:
+                vendor_payload["parameters"] = parameter_string
+            path = binding.path.replace("{device_id}", quote(str(device_id), safe=""))
+            try:
+                result = await self._transport.request("POST", path, vendor_payload, context)
+            except Exception as exc:
+                message = str(exc).lower()
+                if (
+                    "rejected the script submission (http 4" in message
+                    or "rejected the integration identity" in message
+                ):
+                    raise
+                raise NinjaOneSubmissionUnknown(activity_tracking) from exc
+            if not isinstance(result, dict):
+                raise NinjaOneSubmissionUnknown(activity_tracking)
+            result["activity_tracking"] = activity_tracking
+            return result
         if binding.method != "GET":
             raise ValueError("Only the reviewed NinjaOne script-run operation may use POST.")
         allowed_fields = set(binding.path_fields).union(name for name, _ in binding.query_fields)
@@ -456,6 +566,8 @@ class NinjaOneConnector:
             if payload.get(source) is not None
         }
         result = await self._transport.request("GET", path, query, context)
+        if operation_id == "automation.scripts.list" and isinstance(result, list):
+            return {"items": result}
         if not isinstance(result, dict):
             raise ValueError("NinjaOne transport returned an unexpected response shape.")
         return result
