@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import AutomationWorkspace from "./AutomationWorkspace";
+import ScriptBatchWorkspace from "./ScriptBatchWorkspace";
 import AguiExecutionWorkspace from "./AguiExecutionWorkspace";
 
 type ModuleKey =
   | "overview" | "users" | "roles" | "permissions" | "tools"
-  | "specialists" | "integrations" | "policies" | "models" | "settings" | "audit" | "automation" | "execution";
+  | "specialists" | "integrations" | "policies" | "models" | "settings" | "audit" | "automation" | "execution" | "script-batches";
 
 type ModuleDefinition = {
   label: string;
@@ -174,6 +175,12 @@ const modules: Record<ModuleKey, ModuleDefinition> = {
     path: "/api/v1/agui/tasks",
     description: "Run bounded specialist plans and inspect replayable AG-UI lifecycle events, evidence tables and execution performance.",
   },
+  script-batches: {
+    label: "Script batch runner",
+    group: "Operations",
+    path: "/api/v1/automation/ninjaone/script-batches",
+    description: "Prepare per-device approvals, submit Automation Library scripts and reconcile execution outcomes.",
+  },
 };
 
 const apiBase = (import.meta as ImportMeta & { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ?? "";
@@ -199,7 +206,7 @@ function App() {
 
   const isPlatformOwner = identity?.principal_type === "administrator" || identity?.roles.includes("platform-owner") === true;
   const visibleModuleKeys = useMemo(
-    () => (Object.keys(modules) as ModuleKey[]).filter((key) => isPlatformOwner || key === "automation" || key === "execution"),
+    () => (Object.keys(modules) as ModuleKey[]).filter((key) => isPlatformOwner || key === "automation" || key === "execution" || key === "script-batches"),
     [isPlatformOwner],
   );
   const groups = useMemo(
@@ -302,7 +309,7 @@ function App() {
     setRequestError("");
     setResult(null);
     setLastStatus(null);
-    if (accessToken && active !== "automation" && active !== "execution") {
+    if (accessToken && active !== "automation" && active !== "execution" && active !== "script-batches") {
       void execute(selected.path, "GET");
     }
   }, [active, accessToken, execute]);
@@ -391,6 +398,8 @@ function App() {
           principalRoles={identity?.roles ?? []}
           principalType={identity?.principal_type ?? ""}
         />
+      ) : active === "script-batches" ? (
+        <ScriptBatchWorkspace apiBase={apiBase} accessToken={accessToken} />
       ) : active === "overview" ? <>
         <section className="welcome">
           <div className="eyebrow">TENANT CONTROL PLANE</div>
