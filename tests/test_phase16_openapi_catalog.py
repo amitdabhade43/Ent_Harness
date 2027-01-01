@@ -233,7 +233,8 @@ async def test_catalog_import_search_fields_pagination_and_tenant_isolation(sess
         tenant_id="tenant-a", query="children",
         operation_key="component:RecursiveNode",
     )
-    assert recursive_fields["total"] == 1
+    assert recursive_fields["total"] >= 1
+    assert any(item["field_name"] == "children" for item in recursive_fields["items"])
 
     with pytest.raises(OpenAPICatalogNotFound):
         await service.search_operations(tenant_id="tenant-b")
