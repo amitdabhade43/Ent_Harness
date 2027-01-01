@@ -128,3 +128,5 @@ People end-user access endpoints accept an optional task_id for approval event c
 Execution Studio is added to the React Operations navigation and is visible to technicians. It starts a typed plan through POST /start (202), streams via fetch-based SSE (required to send the bearer token), reconnects using its last sequence, and supports event replay and evidence/performance/approval cards.
 
 The /start endpoint uses FastAPI BackgroundTasks. Event records persist across API restarts, but a queued execution is not a durable distributed job; process termination can interrupt work. A durable queue/worker and multi-worker dispatch coordination remain future hardening.
+
+Phase 18 CI run 53093077110 passed with 114 backend tests, 72% coverage, Ruff, Alembic through migration 0007, dependency audit and frontend production build.

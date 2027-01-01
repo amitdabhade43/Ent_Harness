@@ -676,7 +676,7 @@ Branches are cumulative. Keep main unchanged until code review and explicit merg
 - Approval/execution atomicity or recoverable outbox behavior across approval consumption and execution-record creation.
 - Independent WORM audit archive, signing keys, retention, legal hold and restricted database privileges.
 - Full administration UX forms and lifecycle workflows beyond the generic API explorer.
-- Durable task/worker queue runtime, final conversational agent UI, event streaming/AG-UI, operational telemetry, rate limits, load testing, restore drills and incident runbooks.
+- Durable distributed task/worker queue, final conversational agent UI, richer execution telemetry, rate limits, load testing, restore drills and incident runbooks.
 - Threat model, penetration test, privacy review and organization-specific compliance mapping.
 
 The harness is a governed development foundation—not an autonomous production IT operator or a compliance certification product.
@@ -685,3 +685,8 @@ The harness is a governed development foundation—not an autonomous production 
 ### Phase 17 CI verification
 
 Final implementation head: [fe123ec](https://github.com/amitdabhade43/Ent_Harness/commit/fe123ec71ac1b0469488120cdccda80a7ad501c6). [GitHub Actions run 53091237591](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53091237591) passed both backend and frontend jobs: **105 backend tests**, **72% total coverage**, Ruff, Alembic through migration 0006, pip-audit with no known vulnerabilities, and the frontend production build.
+
+
+### Phase 18 CI verification
+
+Final implementation head: [a51c0df](https://github.com/amitdabhade43/Ent_Harness/commit/a51c0df78b71ba4d1aba633a22afe303e31f79a4). [GitHub Actions run 53093077110](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53093077110) passed both backend and frontend jobs: **114 backend tests**, **72% total coverage**, Ruff, Alembic through migration 0007, pip-audit with no known vulnerabilities, and the React/TypeScript production build.

@@ -36,4 +36,13 @@
 
 ## Validation
 
-CI pending for the final branch head. Record exact Actions run, backend test count/coverage, migration checks, dependency audit and frontend build after completion.
+- Backend: **114 passed**, 92 warnings, in 12.23 seconds.
+- Coverage: **72%** (6,157 statements; 1,723 missed).
+- Ruff: passed.
+- Alembic: passed through `0007_agui_task_events`.
+- pip-audit: no known vulnerabilities found.
+- Frontend production build: passed.
+- Both GitHub Actions jobs: passed.
+- [Final GitHub Actions run 53093077110](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53093077110).
+
+**Final implementation head:** a51c0df78b71ba4d1aba633a22afe303e31f79a4.
