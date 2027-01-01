@@ -309,9 +309,19 @@ async def test_ninjaone_integration_creation_seeds_disabled_reviewed_read_tool_c
     }
     assert all(not row.enabled for row in tools)
     script_tool = next(row for row in tools if row.tool_id == "ninjaone.automation.script.run")
-    read_tools = [row for row in tools if row.tool_id != script_tool.tool_id]
+    access_tool = next(row for row in tools if row.tool_id == "ninjaone.end_user.device_access.add")
+    read_tools = [
+        row for row in tools
+        if row.tool_id not in {script_tool.tool_id, access_tool.tool_id}
+    ]
     assert len(read_tools) == 5
     assert all(row.risk == "read" for row in read_tools)
+    assert access_tool.risk == "high"
+    assert access_tool.permission == "access:grant"
+    assert access_tool.enabled is False
+    assert access_tool.resource_scope_required is True
+    assert access_tool.resource_ref_field == "end_user_id"
+    assert access_tool.idempotency == "never_retry"
     assert script_tool.operation_id == "automation.script.run"
     assert script_tool.risk == "high"
     assert script_tool.permission == "automation:script:run"

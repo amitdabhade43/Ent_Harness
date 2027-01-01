@@ -130,6 +130,28 @@ class FakePeopleService(NinjaOnePeopleAccessService):
             return list(rows), complete, note
         return list(value), self.complete, None if self.complete else "fixture is incomplete"
 
+    async def _operation(self, tenant_id, method, path):
+        assert tenant_id == "tenant-a"
+        assert method == "PATCH"
+        assert path == "/v2/user/end-user/{id}/device-access"
+        return SimpleNamespace(
+            method="PATCH",
+            path=path,
+            deprecated=False,
+            parameters_json=[{"in": "path", "name": "id", "required": True}],
+            request_body_schema_json={
+                "type": "object",
+                "required": ["addDeviceIds"],
+                "properties": {
+                    "addDeviceIds": {
+                        "type": "array", "maxItems": 100,
+                        "items": {"type": "integer", "minimum": 1},
+                    },
+                },
+                "additionalProperties": False,
+            },
+        )
+
     async def _read_path(self, *, principal, path, path_values=None, query_values=None):
         self.read_calls.append((path, dict(path_values or {})))
         if path == "/v2/user/end-user/{id}":
