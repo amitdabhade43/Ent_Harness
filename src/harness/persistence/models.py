@@ -518,3 +518,36 @@ class NinjaOneOpenAPIBindingRow(Base):
     tool_id: Mapped[str] = mapped_column(String(128), nullable=False)
     reviewed_by: Mapped[str] = mapped_column(String(256), nullable=False)
     reviewed_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class TaskEventHeadRow(Base):
+    """Per-task event sequence and owner; separate from the immutable audit chain."""
+
+    __tablename__ = "task_event_heads"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    task_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_principal_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    last_sequence: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AgentTaskEventRow(Base):
+    """Replayable, tenant/task-scoped AG-UI protocol event."""
+
+    __tablename__ = "agent_task_events"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "task_id", "sequence", name="uq_agent_task_event_sequence"),
+        UniqueConstraint("event_id", name="uq_agent_task_event_id"),
+        Index("ix_agent_task_events_tenant_task_sequence", "tenant_id", "task_id", "sequence"),
+        Index("ix_agent_task_events_tenant_task_time", "tenant_id", "task_id", "occurred_at_epoch"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    task_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    occurred_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_json: Mapped[dict] = mapped_column(JSON, nullable=False)

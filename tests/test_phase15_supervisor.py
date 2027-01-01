@@ -73,6 +73,24 @@ class FakeWorkspace:
     async def get_summary(self, **kwargs):
         raise WorkspaceNotFound("not found")
 
+    async def put_artifact(self, **kwargs):
+        return {
+            "path": kwargs["path"], "kind": kwargs["kind"],
+            "version": 1, "content": kwargs["content"],
+        }
+
+
+class FakeTaskEventWriter:
+    def __init__(self):
+        self.items = []
+
+    async def append_event(self, **kwargs):
+        self.items.append({
+            "event_type": kwargs["event_type"],
+            "payload": kwargs["payload"],
+        })
+        return {"sequence": len(self.items)}
+
 
 class FakeSkills:
     async def resolve(self, **kwargs):
@@ -273,3 +291,45 @@ async def test_supervisor_enforces_child_count_and_task_wide_tool_budget(lifecyc
     assert result["status"] == "partial_failure"
     assert sum(len(call.get("payload", {})) for call in gateway.calls) == 0
     assert len(gateway.calls) == 1
+
+
+
+@pytest.mark.asyncio
+async def test_supervisor_emits_agui_lifecycle_tool_evidence_and_performance_events(lifecycle):
+    gateway = FakeGateway()
+    task_events = FakeTaskEventWriter()
+    runtime = BoundedSpecialistSupervisor(
+        configuration=FakeConfiguration(), gateway=gateway,
+        lifecycle=lifecycle, skills=FakeSkills(), workspace=FakeWorkspace(),
+        task_events=task_events,
+    )
+    result = await runtime.run(
+        principal=principal(), task_id="task-agui-1",
+        plan=SpecialistTaskPlan(
+            objective="Show inventory evidence",
+            children=({
+                "specialist_id": "inventory",
+                "instruction": "Read inventory and return evidence.",
+                "tool_calls": [{
+                    "tool_id": "ninjaone.devices.list",
+                    "payload": {},
+                }],
+            },),
+        ),
+    )
+    assert result["status"] == "succeeded"
+    event_types = [item["event_type"] for item in task_events.items]
+    assert event_types[0] == "RUN_STARTED"
+    assert "STEP_STARTED" in event_types
+    assert "TOOL_CALL_START" in event_types
+    assert "TOOL_CALL_END" in event_types
+    assert "STEP_FINISHED" in event_types
+    assert event_types[-1] == "RUN_FINISHED"
+    custom = [item["payload"] for item in task_events.items if item["event_type"] == "CUSTOM"]
+    names = {item["name"] for item in custom}
+    assert "harness.specialist.status" in names
+    assert "harness.evidence.table" in names
+    assert "harness.performance.tool" in names
+    evidence = next(item["value"] for item in custom if item["name"] == "harness.evidence.table")
+    assert evidence["rows"] == [{"id": 1}]
+    assert "email" not in evidence["columns"]

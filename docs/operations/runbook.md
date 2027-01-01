@@ -201,3 +201,31 @@ M2M uses client credentials and caches the access token in process memory for th
 - This workflow changes end-user accessible-device access only. It does not grant technician access, modify assignedDeviceIds, add users to roles, or offer a generic arbitrary PATCH endpoint.
 - At most 100 new IDs (or the smaller current OpenAPI maxItems) are included in one approval. Split larger sets into separately approved batches.
 - The APIs are available in Phase 17; a dedicated React access workspace and AG-UI event cards are Phase 18.
+## AG-UI events and Execution Studio (Phase 18)
+
+### Prerequisites
+
+1. Apply migration 0007 with alembic upgrade head.
+2. Configure the database, OIDC principal mapping and existing specialist/tool allowlists as for Phase 15.
+3. Ensure technicians can read their own task execution APIs. The event routes use the authenticated principal and tenant; no separate client event-write permission exists.
+4. Build the frontend with cd frontend and npm run build. The Execution Studio appears under Operations for technician and Platform Owner identities.
+
+### Start and inspect a task
+
+1. Open Execution Studio and enter a task ID (or use the generated ID).
+2. Review the JSON plan. It must contain enabled specialist IDs and tool IDs on the configured specialist allowlists. Specialist calls remain read-only.
+3. Choose Start specialist task. The API POST /api/v1/specialists/tasks/{task_id}/start returns 202 after persisting a queued task event. The UI follows the event stream.
+4. Inspect specialist status, tool call activity, evidence tables and performance cards. The event stream does not include raw tool arguments, raw API responses, credentials or private reasoning.
+5. If the browser disconnects, choose Connect event stream to resume from the last received sequence. Replay events loads the persisted event history from the start of the task.
+6. Use the synchronous POST /api/v1/specialists/tasks/{task_id}/run endpoint only for callers that intentionally need to wait for the task result rather than follow the live stream.
+
+### Event APIs
+
+- GET /api/v1/agui/tasks/{task_id}/events?after_seq={sequence} replays task events.
+- GET /api/v1/agui/tasks/{task_id}/stream?after_seq={sequence} provides SSE. A numeric Last-Event-ID header can override after_seq. Each stream is bounded by its idle timeout and maximum event count.
+- Task event rows are operational UI metadata, not audit events. Approval, execution, policy and external verification records remain authoritative in their existing tables/systems.
+- People access request/execute bodies accept an optional task_id. Supplying it emits approval-required/execution cards; it does not change the approval action hash or API permissions.
+
+### Operational limitation
+
+POST /start uses FastAPI BackgroundTasks in the application process. Event persistence is durable and can be replayed after restart, but a currently queued/running execution is not backed by a durable distributed queue. A process crash can interrupt it. Reconcile task lifecycle and execution rows before resubmitting a task; do not assume that a queued event proves execution completed.

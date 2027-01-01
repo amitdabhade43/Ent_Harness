@@ -113,6 +113,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 15 | [phase-15-bounded-supervisor-and-specialist-runtime](https://github.com/amitdabhade43/Ent_Harness/tree/phase-15-bounded-supervisor-and-specialist-runtime) | Server-issued delegation grants, bounded parallel/sequential read-only specialist execution, fresh child contexts and durable lifecycle records |
 | 16 | [phase-16-dynamic-ninjaone-openapi-discovery](https://github.com/amitdabhade43/Ent_Harness/tree/phase-16-dynamic-ninjaone-openapi-discovery) | Tenant-versioned NinjaOne OpenAPI ingestion, operation and nested-field search, schema inspection, reviewed disabled GET-only bindings and fixed-origin dynamic transport |
 | 17 | [phase-17-enterprise-people-and-access-workflows](https://github.com/amitdabhade43/Ent_Harness/tree/phase-17-enterprise-people-and-access-workflows) | Exact People identity resolution, end-user accessible-device reads, and approval-gated delegated device-access grants with independent readback |
+| 18 | [phase-18-agui-event-stream-and-generative-ui](https://github.com/amitdabhade43/Ent_Harness/tree/phase-18-agui-event-stream-and-generative-ui) | Persistent AG-UI task events, replayable SSE, bounded evidence/performance cards, approval activity and technician Execution Studio |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -564,6 +565,29 @@ Phase 17 adds tenant-scoped NinjaOne People resolution and a narrow end-user dev
 | POST | /api/v1/people/ninjaone/end-user-device-access/execute | Revalidate and execute an approved exact action, then independently verify readback |
 
 The new ninjaone.end_user.device_access.add tool is seeded disabled. It is fixed to risk=high, permission access:grant, end-user resource scope, never_retry idempotency and a mandatory readback verifier. Assign user:read, device:read and access:grant only to the required roles and exact user/device scopes; explicitly enable the tool only when the NinjaOne integration is delegated. No new database migration is required.
+## 8H. Phase 18 — AG-UI task event stream and Execution Studio
+
+Phase 18 adds an AG-UI 1.0-compatible event subset for real task lifecycle and an interactive technician Execution Studio.
+
+- Event types include RUN_STARTED, RUN_FINISHED, RUN_ERROR, STEP_STARTED, STEP_FINISHED, TOOL_CALL_START, TOOL_CALL_END and namespaced CUSTOM events. Tool arguments, raw connector payloads and agent reasoning events are intentionally not emitted.
+- Events are persisted in the application database with a task-local monotonic sequence, event ID, event type, run association and timestamp. This event store is operational UI state, not a replacement for governance audit or approval records.
+- Every event stream is bound to tenant plus originating principal. Replays and SSE subscriptions enforce that owner; another tenant sees no task events and another principal in the same tenant receives 403.
+- The SSE endpoint supports numeric Last-Event-ID / after_seq cursors, bounded pages, heartbeats, idle timeout and reconnect. The frontend uses fetch-based SSE to send the authenticated bearer token.
+- The bounded supervisor now emits root run, specialist step, tool-call, evidence and per-tool performance events. Evidence is stored as owner-bound task workspace artifacts and rendered from a field allowlist (ID/name/DNS/status/organization/serial/OS fields). Rows and payloads are bounded; sensitive fields are redacted.
+- People/Access prepare and execute APIs accept an optional task_id for UI correlation. Approval-required and execution events contain approval metadata and verification status only; task_id is excluded from the exact-action approval payload/hash.
+- Execution Studio is available to technicians and Platform Owners. It starts a bounded plan through the queued 202 API, follows the event stream, supports replay, and renders specialist status, evidence tables, approvals and measured tool elapsed time.
+- The existing synchronous specialist /run endpoint remains available. New POST /start uses FastAPI in-process background tasks; the task event history is persisted, but queued work itself is not a durable distributed job queue.
+
+### Phase 18 APIs
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | /api/v1/specialists/tasks/{task_id}/start | Queue a typed bounded specialist plan and return 202 |
+| GET | /api/v1/agui/tasks/{task_id}/events?after_seq={sequence} | Replay persisted task events |
+| GET | /api/v1/agui/tasks/{task_id}/stream?after_seq={sequence} | Subscribe to the bounded SSE event stream |
+| POST | /api/v1/specialists/tasks/{task_id}/run | Existing synchronous specialist plan execution |
+
+Migration 0007_agui_task_events creates task event sequence heads and event rows. Run alembic upgrade head. The protocol subset follows the AG-UI 1.0 event model, documented at https://github.com/ag-ui-protocol/ag-ui/blob/main/docs/spec/1.0/schema.mdx.
 ## 9. Local development
 
 ### Backend
@@ -626,6 +650,7 @@ Frontend production build:
 - 0004_specialist_workspace: tenant-managed Markdown skills and version history, owner-bound task artifacts and structured continuation summaries.
 - 0005_specialist_runtime: bounded specialist parent/child run records and lifecycle events.
 - 0006_ninjaone_openapi_catalog: tenant-scoped NinjaOne OpenAPI snapshots, operation/field indexes and reviewed GET bindings.
+- 0007_agui_task_events: per-task AG-UI event sequence heads and replayable event records, isolated from the audit chain.
 - The first tenant admin API request seeds baseline local roles and disabled specialist profiles. Seeding is idempotent.
 - create_schema() exists for tests/development only. Production and shared environments must use Alembic migrations.
 - Administrative records are tenant-scoped. Production deployments must also enforce database-level access controls and backup/restore procedures.
@@ -642,7 +667,7 @@ Branches are cumulative. Keep main unchanged until code review and explicit merg
 
 - Full OIDC browser login (authorization code + PKCE), secure server-side session/revocation and user provisioning integration.
 - The database-backed runtime loader and fresh-per-invocation ToolGateway checks are implemented. Production worker bootstrap must consistently construct every live ToolGateway through app.state.build_tool_gateway; connector instances still require explicit reviewed registration.
-- LLM-generated task decomposition and autonomous conversation-to-specialist planning remain outstanding; Phase 15 accepts a validated plan and executes it deterministically. Deep Agent runners require explicit restricted injection. AG-UI streaming and event replay are Phase 18.
+- LLM-generated task decomposition and autonomous conversation-to-specialist planning remain outstanding; Phase 15 accepts a validated plan and executes it deterministically. Deep Agent runners require explicit restricted injection. Phase 18 adds replayable AG-UI events, but /start uses FastAPI in-process BackgroundTasks rather than a durable distributed queue.
 - Production secret-manager drivers are not included. The development credential resolver supports env:// references only; Vault/Azure/AWS resolver injection and production tenant-isolation testing remain outstanding.
 - Live provider credentials and local Foundry Local/Ollama deployments have not been tested.
 - Non-production NinjaOne OAuth consent, delegated token refresh, external API permissions, rate limits and live response shapes still require tenant acceptance testing.

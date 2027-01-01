@@ -194,3 +194,27 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | PEOPLE-016 | PATCH is acknowledged but readback is not complete | Execution is not reported as verified; outcome remains unknown/verification_failed |
 | PEOPLE-017 | Device is only in assignedDeviceIds, not accessibleDeviceIds | Independent verifier reports failure |
 | PEOPLE-018 | Target list exceeds the current OpenAPI maxItems or 100 devices | Request is rejected or must be split into separately approved batches |
+## Phase 18 AG-UI and Execution Studio acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| AGUI-001 | A specialist task starts | RUN_STARTED is the first run lifecycle event and includes task thread/run IDs |
+| AGUI-002 | Task has multiple child specialists | STEP_STARTED/STEP_FINISHED and specialist CUSTOM status events use child run IDs |
+| AGUI-003 | Read-only tool call executes | TOOL_CALL_START/END are emitted without raw arguments or connector payloads |
+| AGUI-004 | Tool result contains records | Safe allowlisted fields are projected to a bounded evidence table and task workspace artifact |
+| AGUI-005 | Tool result is truncated or partial | Evidence card marks complete=false and reports displayed/total counts accurately |
+| AGUI-006 | Tool call completes | Performance event includes measured elapsed milliseconds; unavailable token/cost metrics are omitted |
+| AGUI-007 | Two principals query the same task in one tenant | Only the task owner may replay or subscribe |
+| AGUI-008 | A different tenant queries a task ID | No event metadata or rows are returned |
+| AGUI-009 | Client replays after sequence N | Events are ordered and only sequences greater than N are returned |
+| AGUI-010 | SSE client reconnects with Last-Event-ID | Stream resumes after the numeric sequence and does not duplicate earlier events |
+| AGUI-011 | SSE client stays idle | Heartbeats are sent; stream closes at configured idle timeout or max event count |
+| AGUI-012 | Event includes email/token/private-key field or bearer text | Sensitive fields/text are redacted before persistence and rendering |
+| AGUI-013 | Event tries to exceed 48 KiB or disallowed depth/count | Append is rejected |
+| AGUI-014 | Client submits reasoning or raw tool-argument event type | Event service rejects the unsupported event family |
+| AGUI-015 | Specialist plan submitted through /start | API returns 202 and the event stream reports queued/start/run/terminal activity |
+| AGUI-016 | /run synchronous endpoint is invoked | Existing synchronous behavior remains compatible |
+| AGUI-017 | People access request includes task_id | Approval-required custom event is correlated to the task without changing the exact-action hash |
+| AGUI-018 | Event ordering is concurrent across child tools | Database task sequence remains monotonic and replay order follows sequence |
+| AGUI-019 | Execution Studio opens as a technician | Execution menu is visible, bearer-authenticated and renders lifecycle/evidence cards |
+| AGUI-020 | API process stops after task was queued but before it completes | Event history remains replayable; run is not falsely reported as complete, and durable-queue limitation is documented |

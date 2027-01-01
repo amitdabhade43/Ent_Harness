@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from harness.api.auth import require_principal
+from harness.specialists.workspace import validate_task_id
 from harness.approvals.service import ApprovalNotFound, ApprovalMismatch, ApprovalExpired
 from harness.execution.coordinator import ExecutionCoordinator
 from harness.execution.repository import ExecutionAlreadyStarted, IdempotencyConflict
@@ -39,8 +40,14 @@ class DeviceAccessRequest(BaseModel):
 
     end_user_id: StrictInt = Field(gt=0)
     end_user_email: str = Field(min_length=3, max_length=320)
+    task_id: str | None = Field(default=None, max_length=128)
     device_ids: list[StrictInt] = Field(min_length=1, max_length=100)
     acknowledge_cross_organization: bool = False
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_identifier(cls, value: str | None) -> str | None:
+        return validate_task_id(value) if value is not None else None
 
     @field_validator("device_ids")
     @classmethod
@@ -65,11 +72,17 @@ class DeviceAccessExecuteRequest(BaseModel):
 
     end_user_id: StrictInt = Field(gt=0)
     end_user_email: str = Field(min_length=3, max_length=320)
+    task_id: str | None = Field(default=None, max_length=128)
     add_device_ids: list[StrictInt] = Field(min_length=1, max_length=100)
     acknowledge_cross_organization: bool
     approval_id: str = Field(min_length=36, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
     action_id: str = Field(min_length=36, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
     idempotency_key: str = Field(min_length=36, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_identifier(cls, value: str | None) -> str | None:
+        return validate_task_id(value) if value is not None else None
 
     @field_validator("add_device_ids")
     @classmethod
@@ -190,7 +203,7 @@ async def prepare_end_user_device_access(
     _require_technician(principal)
     await _require_delegated_connection(request, principal)
     try:
-        return await _service(request).prepare_device_access_request(
+        prepared = await _service(request).prepare_device_access_request(
             principal=principal,
             end_user_id=body.end_user_id,
             end_user_email=body.end_user_email,
@@ -198,6 +211,26 @@ async def prepare_end_user_device_access(
             acknowledge_cross_organization=body.acknowledge_cross_organization,
             approvals=request.app.state.automation_approvals,
         )
+        if body.task_id and request.app.state.task_event_service is not None:
+            await request.app.state.task_event_service.append_event(
+                tenant_id=principal.tenant_id,
+                principal_id=principal.principal_id,
+                task_id=body.task_id,
+                event_type="CUSTOM",
+                payload={
+                    "name": "harness.approval.required",
+                    "value": {
+                        "approvalId": prepared["approval_id"],
+                        "actionId": prepared["action_id"],
+                        "status": prepared["status"],
+                        "actionSummary": prepared["action_summary"],
+                        "requiredApproverRoles": prepared["required_approver_roles"],
+                        "expiresAtEpoch": prepared["expires_at_epoch"],
+                        "submissionPerformed": False,
+                    },
+                },
+            )
+        return prepared
     except Exception as exc:
         _translate_people_error(exc)
 
@@ -226,7 +259,7 @@ async def execute_approved_end_user_device_access(
         _translate_people_error(exc)
 
     try:
-        return await _coordinator(request).execute(
+        outcome = await _coordinator(request).execute(
             principal=principal,
             policy=None,
             tool_id="ninjaone.end_user.device_access.add",
@@ -241,6 +274,25 @@ async def execute_approved_end_user_device_access(
             idempotency_key=body.idempotency_key,
             approval_id=body.approval_id,
         )
+        if body.task_id and request.app.state.task_event_service is not None:
+            verification = outcome.get("verification", {}) if isinstance(outcome, dict) else {}
+            await request.app.state.task_event_service.append_event(
+                tenant_id=principal.tenant_id,
+                principal_id=principal.principal_id,
+                task_id=body.task_id,
+                event_type="CUSTOM",
+                payload={
+                    "name": "harness.approval.execution",
+                    "value": {
+                        "approvalId": body.approval_id,
+                        "actionId": body.action_id,
+                        "status": outcome.get("status", "unknown"),
+                        "verified": verification.get("verified") is True if isinstance(verification, dict) else False,
+                        "summary": verification.get("summary", "Execution outcome recorded.") if isinstance(verification, dict) else "Execution outcome recorded.",
+                    },
+                },
+            )
+        return outcome
     except ApprovalNotFound as exc:
         raise HTTPException(status_code=404, detail="Approved access request was not found.") from exc
     except (

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import AutomationWorkspace from "./AutomationWorkspace";
+import AguiExecutionWorkspace from "./AguiExecutionWorkspace";
 
 type ModuleKey =
   | "overview" | "users" | "roles" | "permissions" | "tools"
-  | "specialists" | "integrations" | "policies" | "models" | "settings" | "audit" | "automation";
+  | "specialists" | "integrations" | "policies" | "models" | "settings" | "audit" | "automation" | "execution";
 
 type ModuleDefinition = {
   label: string;
@@ -167,6 +168,12 @@ const modules: Record<ModuleKey, ModuleDefinition> = {
     path: "/api/v1/automation/whoami",
     description: "Technician workspace for delegated NinjaOne access, device-specific library scripts, approvals and guarded submission.",
   },
+  execution: {
+    label: "Execution Studio",
+    group: "Operations",
+    path: "/api/v1/agui/tasks",
+    description: "Run bounded specialist plans and inspect replayable AG-UI lifecycle events, evidence tables and execution performance.",
+  },
 };
 
 const apiBase = (import.meta as ImportMeta & { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ?? "";
@@ -192,7 +199,7 @@ function App() {
 
   const isPlatformOwner = identity?.principal_type === "administrator" || identity?.roles.includes("platform-owner") === true;
   const visibleModuleKeys = useMemo(
-    () => (Object.keys(modules) as ModuleKey[]).filter((key) => isPlatformOwner || key === "automation"),
+    () => (Object.keys(modules) as ModuleKey[]).filter((key) => isPlatformOwner || key === "automation" || key === "execution"),
     [isPlatformOwner],
   );
   const groups = useMemo(
@@ -295,7 +302,7 @@ function App() {
     setRequestError("");
     setResult(null);
     setLastStatus(null);
-    if (accessToken && active !== "automation") {
+    if (accessToken && active !== "automation" && active !== "execution") {
       void execute(selected.path, "GET");
     }
   }, [active, accessToken, execute]);
@@ -372,6 +379,13 @@ function App() {
 
       {active === "automation" ? (
         <AutomationWorkspace
+          apiBase={apiBase}
+          accessToken={accessToken}
+          principalRoles={identity?.roles ?? []}
+          principalType={identity?.principal_type ?? ""}
+        />
+      ) : active === "execution" ? (
+        <AguiExecutionWorkspace
           apiBase={apiBase}
           accessToken={accessToken}
           principalRoles={identity?.roles ?? []}

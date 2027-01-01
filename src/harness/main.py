@@ -10,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
+from harness.api.routes.agui import router as agui_router
 from harness.api.routes.admin import router as admin_router
 from harness.api.routes.automation import router as automation_router
 from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
@@ -117,6 +118,8 @@ def create_app(
         configured_sessions = create_session_factory(config.database_url)
         owns_session_factory = True
     application.state.session_factory = configured_sessions
+    from harness.events.service import TaskEventService
+    application.state.task_event_service = TaskEventService(configured_sessions) if configured_sessions else None
     application.state.runtime_configuration = (
         DatabaseRuntimeConfigurationLoader(configured_sessions) if configured_sessions else None
     )
@@ -216,6 +219,7 @@ def create_app(
             lifecycle=DatabaseSpecialistLifecycleStore(configured_sessions),
             skills=SpecialistSkillService(configured_sessions),
             workspace=SpecialistWorkspaceService(configured_sessions),
+            task_events=application.state.task_event_service,
         )
     application.state.ninjaone_mcp_server = None
     application.state.ninjaone_mcp_app = None
@@ -277,6 +281,7 @@ def create_app(
     application.include_router(_versioned_health_router(config.api_v1_prefix))
     application.include_router(admin_router, prefix=config.api_v1_prefix)
     application.include_router(assistant_router, prefix=config.api_v1_prefix)
+    application.include_router(agui_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_openapi_router, prefix=config.api_v1_prefix)
     application.include_router(people_access_router, prefix=config.api_v1_prefix)

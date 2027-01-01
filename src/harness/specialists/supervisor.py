@@ -11,6 +11,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from harness.security.models import PrincipalContext
+from harness.events.service import TaskEventService
 from harness.specialists.delegation import DelegationDenied, DelegationGrant, DelegationGuard
 from harness.specialists.workspace import (
     SpecialistSkillService,
@@ -131,12 +132,76 @@ class TaskToolBudget:
             self._total += 1
 
 
+_EVIDENCE_FIELD_LABELS = {
+    "id": "ID", "name": "Name", "displayName": "Display name",
+    "systemName": "System name", "dnsName": "DNS name", "status": "Status",
+    "organizationId": "Organization ID", "serialNumber": "Serial number",
+    "operatingSystem": "Operating system", "os": "OS", "type": "Type",
+    "createdAt": "Created",
+}
+
+
+def _evidence_table(tool_result: Any) -> dict[str, Any] | None:
+    """Project only approved, non-sensitive fields into a bounded UI table."""
+    if isinstance(tool_result, list):
+        rows = tool_result
+        metadata: dict[str, Any] = {}
+    elif isinstance(tool_result, dict):
+        metadata = tool_result
+        rows = None
+        for key in ("items", "results", "matches", "devices", "scripts", "rows", "data"):
+            value = tool_result.get(key)
+            if isinstance(value, list):
+                rows = value
+                break
+        if rows is None:
+            return None
+    else:
+        return None
+    raw_rows = [row for row in rows if isinstance(row, dict)]
+    keys = [
+        key for key in _EVIDENCE_FIELD_LABELS
+        if any(key in row and row.get(key) is not None for row in raw_rows)
+    ][:8]
+    if not keys:
+        return None
+    projected = []
+    for row in raw_rows[:50]:
+        projected_row = {}
+        for key in keys:
+            value = row.get(key)
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                projected_row[key] = _safe_json(value)
+            else:
+                projected_row[key] = "[COMPLEX VALUE OMITTED]"
+        projected.append(projected_row)
+    candidate_total = metadata.get("total", metadata.get("totalCount", metadata.get("total_matches")))
+    if isinstance(candidate_total, int) and not isinstance(candidate_total, bool) and candidate_total >= 0:
+        total = candidate_total
+    complete = metadata.get("partial") is not True and metadata.get("truncated") is not True
+    if metadata.get("complete") is False or len(raw_rows) > len(projected):
+        complete = False
+    if total is not None and total > len(projected):
+        complete = False
+    return {
+        "columns": [{"key": key, "label": _EVIDENCE_FIELD_LABELS[key]} for key in keys],
+        "rows": projected,
+        "totalCount": total if total is not None else len(raw_rows),
+        "displayedCount": len(projected),
+        "complete": complete,
+    }
+
+
 class SpecialistToolExecutor:
     """Enforce child grants, budgets and fresh tenant authorization on every call."""
     def __init__(
         self, *, principal: PrincipalContext, grant: DelegationGrant,
         gateway: Any, configuration: Any, guard: DelegationGuard,
         budget: TaskToolBudget, trace_id: str,
+        task_events: TaskEventService | None = None,
+        workspace: SpecialistWorkspaceService | None = None,
+        task_id: str | None = None,
+        run_id: str | None = None,
     ) -> None:
         self._principal = principal
         self._grant = grant
@@ -145,6 +210,21 @@ class SpecialistToolExecutor:
         self._guard = guard
         self._budget = budget
         self._trace_id = trace_id
+        self._task_events = task_events
+        self._workspace = workspace
+        self._task_id = task_id
+        self._run_id = run_id
+
+    async def _emit(self, event_type: str, payload: dict[str, Any]) -> None:
+        if self._task_events is None or self._task_id is None:
+            return
+        await self._task_events.append_event(
+            tenant_id=self._principal.tenant_id,
+            principal_id=self._principal.principal_id,
+            task_id=self._task_id,
+            event_type=event_type,
+            payload=payload,
+        )
 
     async def invoke(self, *, tool_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -165,10 +245,87 @@ class SpecialistToolExecutor:
             grant=self._grant, guard=self._guard, tool_id=tool_id, resource_ref=resource_ref,
         )
         policy = await self._configuration.resolve_authorization_policy(current_principal)
-        return await self._gateway.invoke(
-            principal=current_principal, policy=policy, tool_id=tool_id, payload=payload,
-            trace_id=self._trace_id, action_id=str(uuid4()),
-        )
+        tool_call_id = str(uuid4())
+        started = time.perf_counter()
+        await self._emit("TOOL_CALL_START", {
+            "toolCallId": tool_call_id, "toolCallName": tool_id,
+            "subagentRunId": self._run_id,
+        })
+        try:
+            outcome = await self._gateway.invoke(
+                principal=current_principal, policy=policy, tool_id=tool_id, payload=payload,
+                trace_id=self._trace_id, action_id=str(uuid4()),
+            )
+        except Exception:
+            await self._emit("TOOL_CALL_END", {
+                "toolCallId": tool_call_id, "subagentRunId": self._run_id,
+            })
+            await self._emit("CUSTOM", {
+                "name": "harness.performance.tool",
+                "value": {
+                    "toolId": tool_id,
+                    "specialistRunId": self._run_id,
+                    "elapsedMs": round((time.perf_counter() - started) * 1000),
+                    "status": "failed",
+                },
+                "subagentRunId": self._run_id,
+            })
+            raise
+
+        await self._emit("TOOL_CALL_END", {
+            "toolCallId": tool_call_id, "subagentRunId": self._run_id,
+        })
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        result = outcome.get("result") if isinstance(outcome, dict) else None
+        table = _evidence_table(result)
+        evidence_ref = None
+        if table is not None:
+            evidence = {
+                "toolId": tool_id,
+                "specialistRunId": self._run_id,
+                "columns": table["columns"],
+                "rows": table["rows"],
+                "totalCount": table["totalCount"],
+                "displayedCount": table["displayedCount"],
+                "complete": table["complete"],
+            }
+            if self._workspace is not None and self._task_id is not None:
+                artifact_path = f"evidence/{self._run_id or 'run'}/{tool_call_id}.json"
+                artifact = await self._workspace.put_artifact(
+                    tenant_id=self._principal.tenant_id,
+                    principal_id=self._principal.principal_id,
+                    task_id=self._task_id,
+                    path=artifact_path,
+                    kind="evidence",
+                    content=json.dumps(evidence, ensure_ascii=False, separators=(",", ":")),
+                )
+                evidence_ref = f"workspace://{self._task_id}/{artifact['path']}"
+            await self._emit("CUSTOM", {
+                "name": "harness.evidence.table",
+                "value": {
+                    "title": tool_id,
+                    "sourceToolId": tool_id,
+                    "columns": table["columns"],
+                    "rows": table["rows"],
+                    "totalCount": table["totalCount"],
+                    "displayedCount": table["displayedCount"],
+                    "complete": table["complete"],
+                    "evidenceRef": evidence_ref,
+                },
+                "subagentRunId": self._run_id,
+            })
+        await self._emit("CUSTOM", {
+            "name": "harness.performance.tool",
+            "value": {
+                "toolId": tool_id,
+                "specialistRunId": self._run_id,
+                "elapsedMs": elapsed_ms,
+                "status": "succeeded",
+                "displayedRows": table["displayedCount"] if table else None,
+            },
+            "subagentRunId": self._run_id,
+        })
+        return outcome
 
 
 class SpecialistRunner(Protocol):
@@ -310,6 +467,7 @@ class BoundedSpecialistSupervisor:
         self, *, configuration: Any, gateway: Any, lifecycle: LifecycleStore,
         skills: SpecialistSkillService, workspace: SpecialistWorkspaceService,
         deep_agent_runners: dict[str, SpecialistRunner] | None = None,
+        task_events: TaskEventService | None = None,
         max_children: int = 8, max_parallel_children: int = 4,
         max_total_tool_calls: int = 100,
     ) -> None:
@@ -319,6 +477,7 @@ class BoundedSpecialistSupervisor:
         self._skills = skills
         self._workspace = workspace
         self._deep_agent_runners = deep_agent_runners or {}
+        self._task_events = task_events
         self._max_children = max_children
         self._max_parallel_children = max_parallel_children
         self._max_total_tool_calls = max_total_tool_calls
@@ -452,6 +611,17 @@ class BoundedSpecialistSupervisor:
             owner_principal_id=current_principal.principal_id, parent_run_id=None,
             specialist_id="supervisor", grant_id=root_grant.grant_id,
         )
+        if self._task_events is not None:
+            await self._task_events.append_event(
+                tenant_id=current_principal.tenant_id,
+                principal_id=current_principal.principal_id,
+                task_id=task_id,
+                event_type="RUN_STARTED",
+                payload={
+                    "threadId": task_id, "runId": root_run_id,
+                    "protocolVersion": "1.0",
+                },
+            )
         semaphore = asyncio.Semaphore(self._max_parallel_children)
 
         async def execute(item: dict[str, Any]) -> dict[str, Any]:
@@ -461,10 +631,38 @@ class BoundedSpecialistSupervisor:
                 owner_principal_id=current_principal.principal_id, parent_run_id=root_run_id,
                 specialist_id=child.specialist_id, grant_id=grant.grant_id,
             )
+            if self._task_events is not None:
+                await self._task_events.append_event(
+                    tenant_id=current_principal.tenant_id,
+                    principal_id=current_principal.principal_id,
+                    task_id=task_id,
+                    event_type="STEP_STARTED",
+                    payload={
+                        "stepName": f"specialist:{child.specialist_id}",
+                        "subagentRunId": run_id,
+                    },
+                )
+                await self._task_events.append_event(
+                    tenant_id=current_principal.tenant_id,
+                    principal_id=current_principal.principal_id,
+                    task_id=task_id,
+                    event_type="CUSTOM",
+                    payload={
+                        "name": "harness.specialist.status",
+                        "value": {
+                            "specialistId": child.specialist_id,
+                            "specialistRunId": run_id,
+                            "status": "running",
+                        },
+                        "subagentRunId": run_id,
+                    },
+                )
             executor = SpecialistToolExecutor(
                 principal=current_principal, grant=grant, gateway=self._gateway,
                 configuration=self._configuration, guard=self._guard,
                 budget=budget, trace_id=trace_id,
+                task_events=self._task_events, workspace=self._workspace,
+                task_id=task_id, run_id=run_id,
             )
             try:
                 async with semaphore:
@@ -479,6 +677,32 @@ class BoundedSpecialistSupervisor:
                     tenant_id=current_principal.tenant_id, task_id=task_id,
                     run_id=run_id, status="succeeded", result=safe_result,
                 )
+                if self._task_events is not None:
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id,
+                        event_type="STEP_FINISHED",
+                        payload={
+                            "stepName": f"specialist:{child.specialist_id}",
+                            "subagentRunId": run_id,
+                        },
+                    )
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id,
+                        event_type="CUSTOM",
+                        payload={
+                            "name": "harness.specialist.status",
+                            "value": {
+                                "specialistId": child.specialist_id,
+                                "specialistRunId": run_id,
+                                "status": "succeeded",
+                            },
+                            "subagentRunId": run_id,
+                        },
+                    )
                 return {"run_id": run_id, "specialist_id": child.specialist_id,
                         "status": "succeeded", "result": safe_result}
             except TimeoutError:
@@ -486,6 +710,22 @@ class BoundedSpecialistSupervisor:
                     tenant_id=current_principal.tenant_id, task_id=task_id,
                     run_id=run_id, status="timed_out", failure_code="TIMEOUT",
                 )
+                if self._task_events is not None:
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id, event_type="STEP_FINISHED",
+                        payload={"stepName": f"specialist:{child.specialist_id}", "subagentRunId": run_id},
+                    )
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id, event_type="CUSTOM",
+                        payload={"name": "harness.specialist.status", "value": {
+                            "specialistId": child.specialist_id, "specialistRunId": run_id,
+                            "status": "timed_out",
+                        }, "subagentRunId": run_id},
+                    )
                 return {"run_id": run_id, "specialist_id": child.specialist_id, "status": "timed_out"}
             except asyncio.CancelledError:
                 await self._lifecycle.finish_run(
@@ -498,6 +738,22 @@ class BoundedSpecialistSupervisor:
                     tenant_id=current_principal.tenant_id, task_id=task_id,
                     run_id=run_id, status="failed", failure_code=type(exc).__name__,
                 )
+                if self._task_events is not None:
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id, event_type="STEP_FINISHED",
+                        payload={"stepName": f"specialist:{child.specialist_id}", "subagentRunId": run_id},
+                    )
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id, event_type="CUSTOM",
+                        payload={"name": "harness.specialist.status", "value": {
+                            "specialistId": child.specialist_id, "specialistRunId": run_id,
+                            "status": "failed", "failureCode": type(exc).__name__,
+                        }, "subagentRunId": run_id},
+                    )
                 return {"run_id": run_id, "specialist_id": child.specialist_id,
                         "status": "failed", "failure_code": type(exc).__name__}
 
@@ -519,6 +775,30 @@ class BoundedSpecialistSupervisor:
                 tenant_id=current_principal.tenant_id, task_id=task_id,
                 run_id=root_run_id, status=root_status, result=root_result,
             )
+            if self._task_events is not None:
+                if root_status == "succeeded":
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id,
+                        event_type="RUN_FINISHED",
+                        payload={
+                            "threadId": task_id, "runId": root_run_id,
+                            "result": {"status": root_status, "childCount": len(final_results)},
+                        },
+                    )
+                else:
+                    await self._task_events.append_event(
+                        tenant_id=current_principal.tenant_id,
+                        principal_id=current_principal.principal_id,
+                        task_id=task_id,
+                        event_type="RUN_ERROR",
+                        payload={
+                            "message": "One or more specialist executions did not complete successfully.",
+                            "code": root_status.upper(),
+                            "runId": root_run_id,
+                        },
+                    )
             return {"task_id": task_id, "run_id": root_run_id, "status": root_status,
                     "children": final_results}
         except asyncio.CancelledError:
