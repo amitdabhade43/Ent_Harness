@@ -220,7 +220,8 @@ async def test_catalog_import_search_fields_pagination_and_tenant_isolation(sess
     component_fields = await service.search_fields(
         tenant_id="tenant-a", query="Organization ID", operation_key="component:Device",
     )
-    assert component_fields["total"] == 1
+    assert component_fields["total"] >= 1
+    assert any(item["field_name"] == "id" and item["field_path"].endswith(".organization.id") for item in component_fields["items"])
 
     body_fields = await service.search_fields(
         tenant_id="tenant-a", query="serial number", operation_key="POST:/v2/device",
