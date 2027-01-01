@@ -149,3 +149,13 @@ M2M uses client credentials and caches the access token in process memory for th
 - 422 script/run-as no longer available: reload scripting options and create a new request; the final connector recheck intentionally prevents stale dropdown options from being submitted.
 - 502 or unknown submission outcome: do not retry automatically. Check NinjaOne's UI/audit for the device/script result and reconcile before manually initiating a new approved request.
 - Vendor returns 403: grant the required API scopes and script permissions to the technician's NinjaOne account; harness approval does not elevate vendor privileges.
+
+## Bounded specialist runtime (Phase 15)
+
+1. Apply migration 0005_specialist_runtime with alembic upgrade head.
+2. In the tenant admin console, enable only the specialist profiles required for the use case. Assign each profile an explicit allowlist of enabled tools. Prefer read-only contracts; this runtime rejects all non-read tools even if they appear in a profile.
+3. Confirm the user has an active tenant mapping, the required tool permissions and exact resource scopes. The supervisor does not use skill documents to infer permission.
+4. Submit a typed task plan to POST /api/v1/specialists/tasks/{task_id}/run. Each child must name an enabled specialist and explicit tool calls. Use the same task ID to retrieve task-owner events from GET /api/v1/specialists/tasks/{task_id}/events.
+5. Inspect the parent and child lifecycle records. A child status of timed_out or failed is not success. A partial_failure parent must be reconciled with its children before a follow-on workflow.
+6. Only a deterministic runner is configured by default. Deep Agent profiles require a deliberately injected restricted runner; do not provide shell, arbitrary-code, unrestricted filesystem or direct connector tools.
+7. Specialist child calls are read-only. Any write request must use the approved automation/action workflow, its exact-action approval, idempotency handling and external verification.

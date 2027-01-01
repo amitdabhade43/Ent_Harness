@@ -403,3 +403,40 @@ class TaskContextSummaryRow(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     updated_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class SpecialistRunRow(Base):
+    __tablename__ = "specialist_runs"
+    __table_args__ = (
+        Index("ix_specialist_runs_tenant_task", "tenant_id", "task_id"),
+        Index("ix_specialist_runs_parent", "tenant_id", "parent_run_id"),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    owner_principal_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    parent_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    specialist_id: Mapped[str] = mapped_column(String(96), nullable=False)
+    grant_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    started_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    finished_at_epoch: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    failure_code: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class SpecialistLifecycleEventRow(Base):
+    __tablename__ = "specialist_lifecycle_events"
+    __table_args__ = (
+        Index("ix_specialist_events_tenant_task_time", "tenant_id", "task_id", "occurred_at_epoch"),
+        Index("ix_specialist_events_run", "run_id"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    occurred_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    data_json: Mapped[dict] = mapped_column(JSON, nullable=False)

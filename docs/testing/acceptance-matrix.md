@@ -132,3 +132,22 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | AUTO-018 | Script run is attempted through MCP | Denied/unavailable; only five read-only MCP tools remain registered |
 | AUTO-019 | Tenant disables tool, integration or technician mapping after approval | Execution-time runtime resolution fails closed before POST |
 | AUTO-020 | React workspace loads for technician and approver | Technician workflow and role-gated approval queue operate against the real API; no arbitrary script field is rendered |
+
+## Phase 15 bounded specialist acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| SPEC-001 | Unauthenticated principal starts a specialist task | Rejected before any run or tool invocation |
+| SPEC-002 | Specialist is disabled or has no configured tool allowlist | Preflight rejects the plan |
+| SPEC-003 | Child requests a tool outside its profile allowlist | Entire plan rejected before any child starts |
+| SPEC-004 | Child requests a non-read/high-risk tool | Rejected before any child starts; writes stay on the approval/execution path |
+| SPEC-005 | Child requests resource outside current policy/resource scope | Rejected before execution |
+| SPEC-006 | Tool/integration/policy is disabled after plan preflight | ToolGateway reloads current state and denies invocation |
+| SPEC-007 | Child tries to exceed parent tool/resource grant | Delegation guard rejects the invocation/subgrant |
+| SPEC-008 | Parallel children are submitted | Concurrency is bounded and only read-only operations are admitted |
+| SPEC-009 | Child exceeds its execution timeout | Child status is timed_out; sibling child execution continues |
+| SPEC-010 | One child fails while another succeeds | Failure is isolated; parent records partial_failure or succeeded accurately |
+| SPEC-011 | Child context is assembled | Only explicit facts/evidence, selected skills and task artifacts are included; no message history or secret authority fields |
+| SPEC-012 | Different principal requests task lifecycle events | Denied when task records belong to another owner |
+| SPEC-013 | Task-wide tool-call budget is exhausted | Additional tool invocation is denied before gateway call |
+| SPEC-014 | Deep Agent profile has no injected restricted runner | Runtime fails closed; no broad/default host tools are provided |

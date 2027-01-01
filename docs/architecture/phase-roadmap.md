@@ -86,3 +86,11 @@ The task workspace persists plan/evidence/note/result/reference files by tenant,
 ## Phases 15–19 implementation targets
 
 Phase 15 connects supervisor planning to actual bounded specialist calls and must preserve grant narrowing, per-child context isolation, cancellation and failure boundaries. Phase 16 separates broad OpenAPI discovery from execution: an API description does not create a callable tool. Phase 17 adds people/access orchestration behind verified identity resolution and exact-action controls. Phase 18 publishes replayable task lifecycle and evidence-backed UI events. Phase 19 expands only the already-approved Automation Library contract and must not infer successful completion from submission acknowledgement.
+
+## Phase 15 implementation notes
+
+The supervisor constructs a root grant only after reloading the principal's active tenant mapping, policy, enabled specialist profiles, and the current tool catalog. It derives child grants from explicit child tool requests and exact resource references; the child runtime checks those grants and current policy again for every tool invocation. Read-only operations are the only operations admitted to this specialist runtime. State changes must continue through the approved execution coordinator.
+
+Child context is new for each specialist. It carries the objective, child instruction, facts and evidence references explicitly included in that child's plan, plus only the selected skill documents and selected task workspace artifacts. It does not copy parent chat history, bearer tokens, connector credentials, approval records, audit rows or policy authority. Context is bounded to 96 KiB. Lifecycle records are task/tenant/owner scoped and are working execution metadata, not the immutable audit chain.
+
+Phase 15 exposes a typed task-plan endpoint and a deterministic ToolGateway-backed runner. It does not yet ask an LLM to produce the plan, and it does not automatically provision a Deep Agent. Deep Agent specialists fail closed unless a restricted runner is explicitly injected. Each child has an independent timeout; the total number of children, parallel children, and tool invocations is bounded.

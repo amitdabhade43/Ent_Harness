@@ -13,6 +13,7 @@ from starlette.responses import Response
 from harness.api.routes.admin import router as admin_router
 from harness.api.routes.automation import router as automation_router
 from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
+from harness.api.routes.specialists import router as specialists_router
 from harness.api.routes.specialist_workspace import router as specialist_workspace_router
 from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
 from harness.inference.gateway import DatabaseModelGateway
@@ -136,6 +137,7 @@ def create_app(
     application.state.automation_approvals = None
     application.state.automation_approval_repository = None
     application.state.automation_execution_coordinator = None
+    application.state.specialist_supervisor = None
     if configured_sessions is not None:
         from harness.approvals.service import ApprovalService, SQLAlchemyApprovalRepository
         from harness.execution.coordinator import ExecutionCoordinator
@@ -184,6 +186,15 @@ def create_app(
             approvals=application.state.automation_approvals,
             executions=SQLAlchemyExecutionRepository(configured_sessions),
             verifiers=VerificationRegistry(),
+        )
+        from harness.specialists.supervisor import BoundedSpecialistSupervisor, DatabaseSpecialistLifecycleStore
+        from harness.specialists.workspace import SpecialistSkillService, SpecialistWorkspaceService
+        application.state.specialist_supervisor = BoundedSpecialistSupervisor(
+            configuration=application.state.runtime_configuration,
+            gateway=application.state.ninjaone_tool_gateway,
+            lifecycle=DatabaseSpecialistLifecycleStore(configured_sessions),
+            skills=SpecialistSkillService(configured_sessions),
+            workspace=SpecialistWorkspaceService(configured_sessions),
         )
     application.state.ninjaone_mcp_server = None
     application.state.ninjaone_mcp_app = None
@@ -248,6 +259,7 @@ def create_app(
     application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
     application.include_router(automation_router, prefix=config.api_v1_prefix)
     application.include_router(specialist_workspace_router, prefix=config.api_v1_prefix)
+    application.include_router(specialists_router, prefix=config.api_v1_prefix)
 
     if application.state.ninjaone_mcp_server is not None:
         @application.on_event("startup")

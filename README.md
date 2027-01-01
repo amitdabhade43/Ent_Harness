@@ -110,6 +110,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 12 | [phase-12-approved-automation-and-genui](https://github.com/amitdabhade43/Ent_Harness/tree/phase-12-approved-automation-and-genui) | Disabled-by-default high-risk NinjaOne library-script submission, technician delegated OAuth, exact-action four-eyes approval, device-specific script/run-as revalidation, accepted-vs-completed outcome and React technician/approver workspace |
 | 13 | Deferred | Context engineering and runtime budgets intentionally postponed; no Phase 13 branch is created in this workstream |
 | 14 | [phase-14-skills-and-persistent-specialist-workspace](https://github.com/amitdabhade43/Ent_Harness/tree/phase-14-skills-and-persistent-specialist-workspace) | Tenant-managed Markdown skills with version history, selective specialist skill loading, persistent task artifacts and structured continuation summaries |
+| 15 | [phase-15-bounded-supervisor-and-specialist-runtime](https://github.com/amitdabhade43/Ent_Harness/tree/phase-15-bounded-supervisor-and-specialist-runtime) | Server-issued delegation grants, bounded parallel/sequential read-only specialist execution, fresh child contexts and durable lifecycle records |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -478,6 +479,31 @@ Migration 0004_specialist_workspace adds tenant skills, immutable skill versions
 
 Phase 14 final head: [4a0949a](https://github.com/amitdabhade43/Ent_Harness/commit/4a0949acd959b32519b7f164b8a91c787e20f854). GitHub Actions [run 53086471430](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53086471430) passed both backend and frontend jobs: 77 backend tests passed, 72% total coverage, Ruff, Alembic through migration 0004, pip-audit (no known vulnerabilities), and React/TypeScript production build.
 
+
+## 8E. Phase 15 — Bounded supervisor and specialist runtime
+
+Phase 15 adds a tenant-aware specialist dispatch service and HTTP API.
+
+- The server resolves the authenticated tenant principal, current policy, enabled specialist profiles and tool contracts before creating any run.
+- A root delegation grant is generated server-side. Child grants are narrowed to the configured specialist allowlist, explicitly requested tool IDs, scoped resource references, expiry and tool-call budget.
+- The supervisor preflights every child plan before any child starts. Disabled specialists, tools outside profile allowlists, write/high-risk operations, missing scoped resource references and resources outside current tenant scope are rejected before the first tool call.
+- The default deterministic runner only executes the explicitly supplied read-only ToolGateway calls. It cannot invoke arbitrary URLs, shell commands or script source. Every invocation reloads current identity/tool/policy state and calls the same ToolGateway used by the rest of the platform.
+- Sequential and bounded parallel children run in fresh contexts. Context contains only objective/instruction, explicit facts and evidence references, selected tenant skills, selected task artifacts and structured continuation summary. Parent message history, credentials, approval records and audit rows are not passed to children.
+- A task-wide call budget, per-specialist grant budget, child-count limit, concurrency limit and per-child timeout are enforced. A child failure or timeout is recorded and does not automatically cancel successful siblings.
+- Parent/child run rows and lifecycle events are persisted in the database. The events API is tenant- and task-owner-scoped.
+- All specialist execution is read-only in this phase. Any state-changing action must use the existing approval/execution coordinator and is not exposed as a specialist ToolGateway call.
+
+### Phase 15 APIs
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | /api/v1/specialists/tasks/{task_id}/run | Preflight and dispatch a bounded specialist task plan |
+| GET | /api/v1/specialists/tasks/{task_id}/events | Read task-owner lifecycle events |
+
+The plan is supplied as a typed request; this phase does not yet generate the plan with an LLM. Deterministic specialist dispatch is available when the administrator has enabled the specialist and its read-only tool allowlist. Deep Agent execution requires an explicitly injected restricted runner and fails closed when none is configured.
+
+Migration 0005_specialist_runtime adds specialist run and lifecycle event tables. Apply alembic upgrade head before using the APIs.
+
 ## 9. Local development
 
 ### Backend
@@ -538,6 +564,7 @@ Frontend production build:
 - 0002_admin_control_plane: tenant users, roles, permission assignments, resource scopes, tools, specialists, integrations, policies, model providers and settings.
 - 0003_ninjaone_oauth: one-time technician OAuth state and encrypted per-browser-session delegated credentials.
 - 0004_specialist_workspace: tenant-managed Markdown skills and version history, owner-bound task artifacts and structured continuation summaries.
+- 0005_specialist_runtime: bounded specialist parent/child run records and lifecycle events.
 - The first tenant admin API request seeds baseline local roles and disabled specialist profiles. Seeding is idempotent.
 - create_schema() exists for tests/development only. Production and shared environments must use Alembic migrations.
 - Administrative records are tenant-scoped. Production deployments must also enforce database-level access controls and backup/restore procedures.
@@ -554,7 +581,7 @@ Branches are cumulative. Keep main unchanged until code review and explicit merg
 
 - Full OIDC browser login (authorization code + PKCE), secure server-side session/revocation and user provisioning integration.
 - The database-backed runtime loader and fresh-per-invocation ToolGateway checks are implemented. Production worker bootstrap must consistently construct every live ToolGateway through app.state.build_tool_gateway; connector instances still require explicit reviewed registration.
-- Full supervisor-to-specialist dispatch, specialist-specific model assignment, provider fallback/health routing, streaming and complete task/event persistence remain outstanding.
+- LLM-generated task decomposition and autonomous conversation-to-specialist planning remain outstanding; Phase 15 accepts a validated plan and executes it deterministically. Deep Agent runners require explicit restricted injection. AG-UI streaming and event replay are Phase 18.
 - Production secret-manager drivers are not included. The development credential resolver supports env:// references only; Vault/Azure/AWS resolver injection and production tenant-isolation testing remain outstanding.
 - Live provider credentials and local Foundry Local/Ollama deployments have not been tested.
 - Non-production NinjaOne OAuth consent, delegated token refresh, external API permissions, rate limits and live response shapes still require tenant acceptance testing.
