@@ -305,9 +305,11 @@ class NinjaOneConnector:
         self,
         transport: NinjaOneTransport,
         operation_bindings: dict[str, NinjaOneOperationBinding] | None = None,
+        dynamic_executor: Any | None = None,
     ) -> None:
         self._transport = transport
         self._bindings = dict(operation_bindings or NINJAONE_OPERATION_BINDINGS)
+        self._dynamic_executor = dynamic_executor
 
     async def health_check(self) -> dict[str, Any]:
         return await self._transport.health_check()
@@ -320,6 +322,10 @@ class NinjaOneConnector:
     ) -> dict[str, Any]:
         binding = self._bindings.get(operation_id)
         if binding is None:
+            if operation_id.startswith("ninjaone.openapi.") and self._dynamic_executor is not None:
+                return await self._dynamic_executor.invoke(
+                    operation_id=operation_id, payload=payload, context=context,
+                )
             raise LookupError(f"NinjaOne operation is not registered: {operation_id}")
         if operation_id == "automation.script.run":
             if binding.method != "POST" or set(payload) != {"device_id", "script_id", "run_as"}:

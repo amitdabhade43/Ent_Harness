@@ -111,6 +111,7 @@ The repository work is delivered in cumulative, reviewable branches:
 | 13 | Deferred | Context engineering and runtime budgets intentionally postponed; no Phase 13 branch is created in this workstream |
 | 14 | [phase-14-skills-and-persistent-specialist-workspace](https://github.com/amitdabhade43/Ent_Harness/tree/phase-14-skills-and-persistent-specialist-workspace) | Tenant-managed Markdown skills with version history, selective specialist skill loading, persistent task artifacts and structured continuation summaries |
 | 15 | [phase-15-bounded-supervisor-and-specialist-runtime](https://github.com/amitdabhade43/Ent_Harness/tree/phase-15-bounded-supervisor-and-specialist-runtime) | Server-issued delegation grants, bounded parallel/sequential read-only specialist execution, fresh child contexts and durable lifecycle records |
+| 16 | [phase-16-dynamic-ninjaone-openapi-discovery](https://github.com/amitdabhade43/Ent_Harness/tree/phase-16-dynamic-ninjaone-openapi-discovery) | Tenant-versioned NinjaOne OpenAPI ingestion, operation and nested-field search, schema inspection, reviewed disabled GET-only bindings and fixed-origin dynamic transport |
 
 See the [complete roadmap](docs/architecture/phase-roadmap.md) and [phase release notes](docs/releases/).
 
@@ -508,6 +509,33 @@ Migration 0005_specialist_runtime adds specialist run and lifecycle event tables
 
 Phase 15 final implementation head: [861bbd3](https://github.com/amitdabhade43/Ent_Harness/commit/861bbd31bba7db3cbbee52e75b672dd05fdba621). [GitHub Actions run 53087373112](https://github.com/amitdabhade43/Ent_Harness/actions/runs/53087373112) passed: 83 backend tests, 73% total coverage, Ruff, Alembic through 0005_specialist_runtime, pip-audit with no known vulnerabilities, and frontend production build.
 
+
+## 8F. Phase 16 — Dynamic NinjaOne OpenAPI discovery
+
+Phase 16 imports a bounded OpenAPI 3.0/3.1 document into a tenant-versioned catalogue and indexes operations, parameters, request/response schemas and nested component fields.
+
+- Import is Platform Owner-only and limited to 8 MiB. Local JSON Pointer references are resolved safely; external/unresolved references are rejected; recursive schemas are represented without unbounded expansion.
+- Operation and field search are tenant-scoped and paginated. Inspection returns normalized parameters and request/response schemas.
+- Every endpoint/method is discoverable, but only bodyless GET operations on fixed /v2/ paths, with supported scalar path/query parameters and non-destructive semantics, may be considered for review.
+- Platform Owner review creates or updates a NinjaOne AdminTool contract with risk=read and enabled=false. The reviewed binding records catalogue version/hash and reviewer. It does not grant permission/scope or enable the tool.
+- Administrators separately assign the selected read permission, resource scopes and explicit tool enablement through the existing control plane.
+- Importing a new catalogue disables and invalidates all prior reviewed bindings; operations must be reviewed again. Re-review updates only an existing disabled NinjaOne tool through the audited admin service.
+- At execution, the dynamic connector rechecks current catalogue hash/version, binding, integration, enabled tool, permission, version, canonical input schema and resource-scope mapping. It dispatches GET only, encodes path values and permits only reviewed query parameter names through the fixed NinjaOne transport.
+- POST/PUT/PATCH/DELETE, GET operations with bodies, non-scalar or unsupported parameter serialization, deprecated routes, unknown paths and destructive/action semantics remain discovery-only. Imported OpenAPI server URLs are never used.
+
+### Phase 16 APIs
+
+| Method | Route | Purpose |
+|---|---|---|
+| POST | /api/v1/ninjaone/openapi/catalog/import | Platform Owner imports a versioned OpenAPI document |
+| GET | /api/v1/ninjaone/openapi/catalog | Read latest tenant catalogue metadata |
+| GET | /api/v1/ninjaone/openapi/operations | Search operations by text, method, tag and execution class |
+| GET | /api/v1/ninjaone/openapi/fields | Search nested parameter/request/response/component fields |
+| GET | /api/v1/ninjaone/openapi/operations/{runtime_operation_id} | Inspect operation and schemas |
+| POST | /api/v1/ninjaone/openapi/operations/{runtime_operation_id}/review | Platform Owner creates a disabled read-only AdminTool binding |
+| POST | /api/v1/ninjaone/openapi/operations/{runtime_operation_id}/revoke | Disable tool and remove its binding |
+
+Migration 0006_ninjaone_openapi_catalog adds tenant catalogue snapshots, operation/field indexes and reviewed-binding records. Apply alembic upgrade head before importing a catalogue. Discovery does not bypass the ToolGateway or current authorization policy.
 ## 9. Local development
 
 ### Backend

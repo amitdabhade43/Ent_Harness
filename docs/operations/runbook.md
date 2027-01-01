@@ -159,3 +159,15 @@ M2M uses client credentials and caches the access token in process memory for th
 5. Inspect the parent and child lifecycle records. A child status of timed_out or failed is not success. A partial_failure parent must be reconciled with its children before a follow-on workflow.
 6. Only a deterministic runner is configured by default. Deep Agent profiles require a deliberately injected restricted runner; do not provide shell, arbitrary-code, unrestricted filesystem or direct connector tools.
 7. Specialist child calls are read-only. Any write request must use the approved automation/action workflow, its exact-action approval, idempotency handling and external verification.
+
+## NinjaOne OpenAPI catalogue and reviewed GET tools (Phase 16)
+
+1. Apply migration 0006 with alembic upgrade head.
+2. Ensure the tenant's NinjaOne integration record exists. The fixed official NinjaOne host allowlist and existing OAuth selection rules remain authoritative.
+3. As a verified Platform Owner, upload an OpenAPI 3.0/3.1 JSON document to POST /api/v1/ninjaone/openapi/catalog/import. The import limit is 8 MiB; external/unresolved references are rejected.
+4. Search operations using GET /api/v1/ninjaone/openapi/operations; search nested schema fields using GET /api/v1/ninjaone/openapi/fields; inspect candidates using GET /api/v1/ninjaone/openapi/operations/{runtime_operation_id}.
+5. Review only read_only_candidate operations. Review is Platform Owner-only. A path-parameter operation requires resource_scope_required=true; select one of the registered read permission IDs.
+6. Review creates or updates a disabled tool. Separately assign the permission and exact resource scopes in the Admin console, then explicitly enable the tool. Discovery or review alone does not authorize execution.
+7. A new catalogue import disables old reviewed tools and invalidates their bindings. Re-inspect/re-review before enabling. Use the revoke endpoint to disable an individual binding.
+8. The dynamic connector dispatches GET only through ToolGateway and the fixed-origin NinjaOne transport. No imported server URL, arbitrary host/method/body/header or non-scalar query parameter can execute.
+9. For stale catalogue/schema/resource binding failures, re-review the operation and verify role permission/resource scope before enabling. Audit events record imports, reviews, revocations and corresponding tool changes.

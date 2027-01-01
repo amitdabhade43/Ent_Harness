@@ -13,6 +13,7 @@ from starlette.responses import Response
 from harness.api.routes.admin import router as admin_router
 from harness.api.routes.automation import router as automation_router
 from harness.api.routes.ninjaone_oauth import router as ninjaone_oauth_router
+from harness.api.routes.ninjaone_openapi import router as ninjaone_openapi_router
 from harness.api.routes.specialists import router as specialists_router
 from harness.api.routes.specialist_workspace import router as specialist_workspace_router
 from harness.inference.credentials import CredentialResolver, EnvironmentCredentialResolver
@@ -145,6 +146,7 @@ def create_app(
         from harness.execution.verification import VerificationRegistry
         from harness.integrations.base import ConnectorRegistry
         from harness.integrations.ninjaone.adapter import NINJAONE_DEFAULT_TOOL_CATALOG, NinjaOneConnector
+        from harness.integrations.ninjaone.openapi_catalog import NinjaOneDynamicOpenAPIExecutor
         from harness.integrations.ninjaone.oauth import (
             NinjaOneAccessTokenProvider, NinjaOneOAuthService, NinjaOneTokenVault,
         )
@@ -173,7 +175,13 @@ def create_app(
         for definition in NINJAONE_DEFAULT_TOOL_CATALOG:
             tool_registry.register(ToolContract(**{**definition, "enabled": True}))
         connector_registry = ConnectorRegistry()
-        connector_registry.register(NinjaOneConnector(application.state.ninjaone_http_transport))
+        application.state.ninjaone_openapi_executor = NinjaOneDynamicOpenAPIExecutor(
+            configured_sessions, application.state.ninjaone_http_transport,
+        )
+        connector_registry.register(NinjaOneConnector(
+            application.state.ninjaone_http_transport,
+            dynamic_executor=application.state.ninjaone_openapi_executor,
+        ))
         application.state.ninjaone_tool_gateway = application.state.runtime_configuration.build_tool_gateway(
             tool_registry, connector_registry
         )
@@ -257,6 +265,7 @@ def create_app(
     application.include_router(admin_router, prefix=config.api_v1_prefix)
     application.include_router(assistant_router, prefix=config.api_v1_prefix)
     application.include_router(ninjaone_oauth_router, prefix=config.api_v1_prefix)
+    application.include_router(ninjaone_openapi_router, prefix=config.api_v1_prefix)
     application.include_router(automation_router, prefix=config.api_v1_prefix)
     application.include_router(specialist_workspace_router, prefix=config.api_v1_prefix)
     application.include_router(specialists_router, prefix=config.api_v1_prefix)

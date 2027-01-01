@@ -440,3 +440,81 @@ class SpecialistLifecycleEventRow(Base):
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     occurred_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
     data_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class NinjaOneOpenAPICatalogRow(Base):
+    __tablename__ = "ninjaone_openapi_catalogs"
+    __table_args__ = (Index("ix_ninjaone_openapi_catalog_tenant_version", "tenant_id", "catalog_version"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    catalog_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    catalog_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    openapi_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    spec_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    imported_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    imported_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    spec_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class NinjaOneOpenAPIOperationRow(Base):
+    __tablename__ = "ninjaone_openapi_operations"
+    __table_args__ = (
+        Index("ix_ninjaone_openapi_ops_tenant_version", "tenant_id", "catalog_version"),
+        Index("ix_ninjaone_openapi_ops_runtime_id", "tenant_id", "runtime_operation_id"),
+        Index("ix_ninjaone_openapi_ops_method_class", "tenant_id", "catalog_version", "method", "execution_class"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    catalog_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    operation_key: Mapped[str] = mapped_column(String(1200), primary_key=True)
+    runtime_operation_id: Mapped[str] = mapped_column(String(96), nullable=False)
+    method: Mapped[str] = mapped_column(String(12), nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    upstream_operation_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    summary: Mapped[str] = mapped_column(String(2000), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    tags_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    parameters_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    request_schema_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    request_body_schema_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    response_schema_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    deprecated: Mapped[bool] = mapped_column(nullable=False)
+    execution_class: Mapped[str] = mapped_column(String(32), nullable=False)
+    discovery_reasons_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    searchable_text: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class NinjaOneOpenAPIFieldRow(Base):
+    __tablename__ = "ninjaone_openapi_fields"
+    __table_args__ = (
+        Index("ix_ninjaone_openapi_fields_tenant_version", "tenant_id", "catalog_version"),
+        Index("ix_ninjaone_openapi_fields_name", "tenant_id", "catalog_version", "field_name"),
+        Index("ix_ninjaone_openapi_fields_operation", "tenant_id", "catalog_version", "operation_key"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    catalog_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    field_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    operation_key: Mapped[str] = mapped_column(String(1200), nullable=False)
+    runtime_operation_id: Mapped[str] = mapped_column(String(96), nullable=False)
+    field_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    field_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    field_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    format: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    required: Mapped[bool] = mapped_column(nullable=False)
+    schema_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class NinjaOneOpenAPIBindingRow(Base):
+    __tablename__ = "ninjaone_openapi_reviewed_bindings"
+    __table_args__ = (Index("ix_ninjaone_openapi_binding_tool", "tenant_id", "tool_id"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    runtime_operation_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    catalog_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    catalog_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    tool_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    reviewed_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    reviewed_at_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)

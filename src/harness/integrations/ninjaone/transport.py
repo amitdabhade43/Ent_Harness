@@ -45,6 +45,8 @@ class NinjaOneHTTPTransport:
         path: str,
         payload: dict[str, Any],
         context: ConnectorExecutionContext,
+        *,
+        reviewed_query_allowlist: frozenset[str] | None = None,
     ) -> dict[str, Any]:
         normalized_method = method.upper()
         script_match = re.fullmatch(r"/v2/device/([1-9][0-9]*)/script/run", path)
@@ -116,7 +118,11 @@ class NinjaOneHTTPTransport:
             if normalized_method == "GET":
                 response = await self._client.get(
                     f"{base_url}{path}",
-                    params=_validated_query(payload),
+                    params=(
+                        _validated_query(payload)
+                        if reviewed_query_allowlist is None
+                        else _validated_reviewed_query(payload, reviewed_query_allowlist)
+                    ),
                     headers=headers,
                 )
             else:
@@ -202,4 +208,38 @@ def _validated_query(payload: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(value, str) or len(value) > 16 or any(not (char.isalnum() or char in "-_") for char in value):
                 raise NinjaOneHTTPError("NinjaOne language tag is invalid.")
         result[key] = value
+    return result
+
+
+
+def _validated_reviewed_query(
+    payload: dict[str, Any],
+    allowlist: frozenset[str],
+) -> dict[str, str | int | float | bool]:
+    """Validate scalar values against the parameter names in a reviewed OpenAPI GET."""
+    if not isinstance(payload, dict) or set(payload) - set(allowlist):
+        raise NinjaOneHTTPError("Reviewed NinjaOne query contains an unapproved parameter.")
+    result: dict[str, str | int | float | bool] = {}
+    for key, value in payload.items():
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", key):
+            raise NinjaOneHTTPError("Reviewed NinjaOne query parameter name is invalid.")
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            result[key] = value
+        elif isinstance(value, int) and not isinstance(value, bool):
+            if abs(value) > 9_007_199_254_740_991:
+                raise NinjaOneHTTPError("Reviewed NinjaOne integer query value is outside the supported range.")
+            result[key] = value
+        elif isinstance(value, float):
+            import math
+            if not math.isfinite(value) or abs(value) > 1e15:
+                raise NinjaOneHTTPError("Reviewed NinjaOne numeric query value is invalid.")
+            result[key] = value
+        elif isinstance(value, str):
+            if len(value) > 512 or any(ord(char) < 32 or ord(char) == 127 for char in value):
+                raise NinjaOneHTTPError("Reviewed NinjaOne string query value is invalid.")
+            result[key] = value
+        else:
+            raise NinjaOneHTTPError("Reviewed NinjaOne query parameters must be scalar values.")
     return result

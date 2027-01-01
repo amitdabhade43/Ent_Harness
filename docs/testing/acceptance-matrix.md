@@ -151,3 +151,24 @@ A phase may add more tests but must not weaken these gates. Do not mark a test a
 | SPEC-012 | Different principal requests task lifecycle events | Denied when task records belong to another owner |
 | SPEC-013 | Task-wide tool-call budget is exhausted | Additional tool invocation is denied before gateway call |
 | SPEC-014 | Deep Agent profile has no injected restricted runner | Runtime fails closed; no broad/default host tools are provided |
+
+## Phase 16 NinjaOne OpenAPI acceptance cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| OPENAPI-001 | Import valid OpenAPI 3.0/3.1 document | Tenant-scoped immutable catalogue version and digest are recorded |
+| OPENAPI-002 | Import OpenAPI 2.0, oversized or malformed document | Import rejected with no catalogue mutation |
+| OPENAPI-003 | Document contains external or unresolved $ref | Import rejected |
+| OPENAPI-004 | Document contains recursive local schema references | Import completes without unbounded expansion |
+| OPENAPI-005 | Search operations and nested fields | Results are tenant-scoped and paginated |
+| OPENAPI-006 | Inspect operation | Parameters and request/response schemas returned |
+| OPENAPI-007 | Review POST/PUT/PATCH/DELETE or destructive GET | Review rejected; discovery-only |
+| OPENAPI-008 | Review GET with body, unsupported parameter style/type or missing path param | Review rejected |
+| OPENAPI-009 | Review eligible bodyless GET | Disabled risk=read AdminTool created; binding records catalogue hash/version |
+| OPENAPI-010 | Review path-param GET without resource scope | Review rejected |
+| OPENAPI-011 | Tool not enabled or permission/resource scope absent | ToolGateway blocks execution |
+| OPENAPI-012 | Import new catalogue after review | Old tool disabled and binding invalidated |
+| OPENAPI-013 | Tool schema/version/resource-scope contract drifts | Dynamic executor rejects execution |
+| OPENAPI-014 | Dynamic GET invocation | Path encoded and query values restricted to reviewed parameter names |
+| OPENAPI-015 | Arbitrary host/method/header/body/query injection | No such dynamic execution surface; transport rejects attempts |
+| OPENAPI-016 | Another tenant searches catalogue | No cross-tenant catalogue or field visibility |
